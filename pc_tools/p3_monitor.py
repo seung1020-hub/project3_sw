@@ -86,6 +86,9 @@ class PhotoAsm:
 
 
 asm = PhotoAsm()
+sys.path.insert(0, HERE)
+from p3_photo import PhotoAssembler   # noqa: E402
+ground_photos = PhotoAssembler()
 
 
 def handle_line(port, line):
@@ -99,17 +102,14 @@ def handle_line(port, line):
         asm.rows.append(bytes.fromhex(line.split()[1])); return None
     if line.startswith("PHOTO_END"):
         fn = save_photo("nuc", asm.pid, b"".join(asm.rows)); return "%s[PHOTO] saved %s%s" % (GRN, fn, RST)
-    # 사진: 지상국 무선 수신 형식
-    if line.startswith("PHOTO_CHUNK"):
-        g = dict(kv.split("=") for kv in line.split()[1:])
-        pid, idx = g["id"], int(g["idx"])
-        if pid != asm.pid: asm.pid = pid; asm.chunks = {}
-        asm.chunks[idx] = bytes.fromhex(g["data"])
-        if len(asm.chunks) == 32:
-            data = b"".join(asm.chunks[i] for i in range(32)); asm.chunks = {}
-            fn = save_photo("ground", pid, data)
-            return "%s[PHOTO] downlink complete id=%s -> %s%s" % (GRN, pid, fn, RST)
-        return "%s[PHOTO] chunk %d/32 id=%s%s" % (DIM, len(asm.chunks), pid, RST)
+    # 사진: 지상국 무선 수신 형식 (v1.1: 압축·이어 보내기는 p3_photo가 처리)
+    r = ground_photos.feed(line)
+    if r and r[0] != "info":
+        status, img, pid = r
+        if img is not None:
+            fn = save_photo("ground", pid, img)
+            return "%s[PHOTO] downlink complete id=%s (%s) -> %s%s" % (GRN, pid, status, fn, RST)
+        return "%s[PHOTO] %s id=%s%s" % (DIM, status, pid, RST)
     if "ALERT site=" in line: state["alert"] = line.split("ALERT ", 1)[1]
     if "SAT_MODE " in line: state["mode"] = line.split("SAT_MODE ", 1)[1]
     if "PASS_START" in line: state["pass"] = "IN PASS"
