@@ -26,6 +26,8 @@ extern uint32_t SystemCoreClock;
 #define configUSE_MALLOC_FAILED_HOOK            1
 #define configSUPPORT_DYNAMIC_ALLOCATION        1
 #define configSUPPORT_STATIC_ALLOCATION         0
+#define configUSE_TICKLESS_IDLE                 1   /* 모든 task가 쉬면 SysTick 멈추고 WFI (SAFE·LOWPWR 절전) */
+#define configEXPECTED_IDLE_TIME_BEFORE_SLEEP   5
 #define configUSE_TIMERS                        1
 #define configTIMER_TASK_PRIORITY               ( 6 )
 #define configTIMER_QUEUE_LENGTH                8

@@ -74,7 +74,14 @@ analyze:
         frame_no++;
         if (g_test_fire) { g_test_fire--; s_frame.red_cnt = 99; s_frame.cx = 16; s_frame.cy = 12; }
         if (s_frame.red_cnt >= g_red_pixels_min) {
-            if (red_prev && (int32_t)(millis() - hold_until) >= 0) {
+            {   /* 2차 판단 재료 (FreeRTOS 모드와 같은 메시지) */
+                uint8_t q[9]; uint32_t s = s_frame.red_sum >> 4;
+                q[0] = s_frame.cx; q[1] = s_frame.cy; p3_put_u16(&q[2], s_frame.red_cnt);
+                p3_put_u16(&q[4], (uint16_t)(s > 65535 ? 65535 : s)); q[6] = s_frame.red_max; p3_put_u16(&q[7], frame_no);
+                link_send(P3_T_CAND, q, 9);
+            }
+            (void)red_prev;
+            if ((int32_t)(millis() - hold_until) >= 0) {        /* 1차 판단: 빨간 점 → 후보 */
                 uint8_t p[6];
                 g_photo_id++;
                 p[0] = s_frame.cx; p[1] = s_frame.cy; p[2] = (uint8_t)(s_frame.red_cnt > 255 ? 255 : s_frame.red_cnt);
@@ -82,7 +89,7 @@ analyze:
                 p[5] = g_photo_id;
                 link_send(P3_T_FIRE, p, 6);
                 send_photo_now(s_frame.img, g_photo_id);  /* 보내는 동안도 다른 일 못 함 */
-                LOGI("FIRE_CONFIRMED x=%u y=%u red=%u photo_id=%u (superloop)", s_frame.cx, s_frame.cy, s_frame.red_cnt, g_photo_id);
+                LOGI("FIRE_CANDIDATE x=%u y=%u red=%u photo_id=%u (superloop)", s_frame.cx, s_frame.cy, s_frame.red_cnt, g_photo_id);
                 hold_until = millis() + 3000;
             }
             red_prev = 1;

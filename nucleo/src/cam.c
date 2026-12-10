@@ -208,6 +208,7 @@ int cam_read_frame(frame_result_t *res)
     uint32_t x, y, t0 = millis();
     uint8_t hi, lo, r, g, b;
     memset(s_redmap, 0, sizeof(s_redmap));
+    res->red_sum = 0; res->red_max = 0;
 
     /* 읽기 포인터 리셋 */
     PIN_LO(RRST_PORT, RRST_PIN);
@@ -227,7 +228,11 @@ int cam_read_frame(frame_result_t *res)
                 b = (uint8_t)((lo & 0x1F) << 3);
                 {
                     uint32_t idx = by * P3_PHOTO_W + x / 10;
-                    if (is_red(r, g, b)) s_redmap[idx] = 1;
+                    if (is_red(r, g, b)) {
+                        s_redmap[idx] = 1;
+                        res->red_sum += r;
+                        if (r > res->red_max) res->red_max = r;
+                    }
                     if (ry == 4 && (x % 10) == 4) res->img[idx] = to_rgb332(r, g, b);
                 }
             }
@@ -247,14 +252,18 @@ void cam_sim_frame(frame_result_t *res, uint32_t t)
     uint32_t phase = (t / 100) % 120;                    /* 12초 주기 */
     int fire = (phase >= 30 && phase < 45);              /* 1.5초 동안 산불 보임 */
     int fx = (int)((phase - 30) * 2) % 32;
+    uint8_t flick = (uint8_t)(180 + (t * 37) % 70);       /* 가짜 산불도 밝기가 흔들림 */
     memset(s_redmap, 0, sizeof(s_redmap));
+    res->red_sum = 0; res->red_max = 0;
     for (y = 0; y < P3_PHOTO_H; y++)
         for (x = 0; x < P3_PHOTO_W; x++) {
             uint8_t land = (uint8_t)(((x + t / 400) / 6 + y / 5) % 3 == 0);
             uint8_t v = land ? to_rgb332(60, 140, 60) : to_rgb332(30, 60, 170);
             if (fire && (int)x >= fx && (int)x < fx + 2 && y >= 10 && y < 12) {
-                v = to_rgb332(255, 30, 20);
+                v = to_rgb332(flick, 30, 20);
                 s_redmap[y * P3_PHOTO_W + x] = 1;
+                res->red_sum += flick;
+                if (flick > res->red_max) res->red_max = flick;
             }
             res->img[y * P3_PHOTO_W + x] = v;
         }

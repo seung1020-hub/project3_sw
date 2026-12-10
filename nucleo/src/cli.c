@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include "board.h"
 
-extern uint8_t g_force_photo, g_test_fire;
+extern uint8_t g_force_photo, g_test_fire, g_stream;
 void app_print_tasks(void);
 
 static char s_line[64];
@@ -22,6 +22,7 @@ static void help(void)
         "cam bar on|off       camera built-in color bar test pattern\n"
         "cam sim on|off       fake image without camera\n"
         "snap                 take one photo, print ASCII + PHOTO hex\n"
+        "stream on|off        every frame: FRAME line + PHOTO hex (PC camera tuner)\n"
         "thr <min> <margin> [pixels]  red detection threshold (now %u %u %u)\n"
         "fire                 next frame reported as fire (test Zybo path)\n"
         "ping                 send PING to Zybo (Zybo answers PONG)\n"
@@ -47,6 +48,7 @@ static void exec(char *l)
         else con_printf("usage: cam | cam bar on|off | cam sim on|off\n");
     }
     else if (!strcmp(a, "snap")) { g_force_photo = 1; con_printf("snap requested (next frame)\n"); }
+    else if (!strcmp(a, "stream")) { g_stream = (b && !strcmp(b, "on")); LOGI("STREAM %s", g_stream ? "ON" : "OFF"); }
     else if (!strcmp(a, "thr")) {
         if (b && c) { g_red_min = (uint8_t)atoi(b); g_red_margin = (uint8_t)atoi(c); if (d) g_red_pixels_min = (uint16_t)atoi(d); }
         con_printf("thr min=%u margin=%u pixels=%u\n", g_red_min, g_red_margin, g_red_pixels_min);
