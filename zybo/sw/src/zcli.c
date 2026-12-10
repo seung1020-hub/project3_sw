@@ -40,7 +40,11 @@ static void print_tasks(void)
     unsigned i;
     for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         TaskHandle_t h = xTaskGetHandle(names[i]);
+#if INCLUDE_uxTaskGetStackHighWaterMark
         zprintf("  %-10s stack_free=%lu words\r\n", names[i], h ? (unsigned long)uxTaskGetStackHighWaterMark(h) : 0ul);
+#else
+        zprintf("  %-10s %s\r\n", names[i], h ? "running (stack check off in BSP)" : "not found");
+#endif
     }
     zprintf("  heap_free=%lu bytes\r\n", (unsigned long)xPortGetFreeHeapSize());
 }

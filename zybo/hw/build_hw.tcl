@@ -21,7 +21,8 @@ if {$bp ne ""} {
 }
 
 add_files -norecurse [list "$here/rtl/pl_watchdog.v" "$here/rtl/pl_trace.v"]
-add_files -fileset constrs_1 -norecurse "$here/p3_zybo.xdc"
+# paths are wrapped in [list] so a folder name with spaces stays one file
+add_files -fileset constrs_1 -norecurse [list "$here/p3_zybo.xdc"]
 update_compile_order -fileset sources_1
 
 create_bd_design "p3_bd"
@@ -109,7 +110,7 @@ foreach seg [get_bd_addr_segs -of_objects [get_bd_addr_spaces processing_system7
 set bdfile [get_files p3_bd.bd]
 generate_target all $bdfile
 set wrapper [make_wrapper -files $bdfile -top]
-add_files -norecurse $wrapper
+add_files -norecurse [list $wrapper]
 set_property top p3_bd_wrapper [current_fileset]
 update_compile_order -fileset sources_1
 

@@ -12,6 +12,15 @@ _ide/
 *.cyclo
 *.elf
 *.map
+!prebuilt/zybo/*.elf
+
+# Zybo 빌드 중간 파일 (결과물은 prebuilt/zybo 에 있음)
+zybo/.Xil/
+zybo/build_vivado/
+zybo/build_vitis/
+zybo/logs/
+zybo/out/
+zybo/sw/src/p3_proto.*
 
 # PC 도구 실행 결과
 pc_tools/logs/
