@@ -412,7 +412,7 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | 단계 | GitHub Desktop | 명령어 |
 |---|---|---|
 | 1. 최신 받기 | Current branch = `main` → **Fetch origin** → **Pull** | `git switch main` → `git pull` |
-| 2. 브랜치 만들기 | Current branch → **New branch** → 이름 입력 | `git switch -c v1/nucleo-stream` |
+| 2. 브랜치 만들기 | Current branch → **New branch** → 이름 입력 | `git switch -c v1.2` |
 | 3. 수정·빌드·시험 | (평소대로) | |
 | 4. 커밋 | 왼쪽 아래 Summary 에 메시지 → **Commit** | `git add .` → `git commit -m "..."` |
 | 5. 올리기 | **Publish branch** (두 번째부터 **Push origin**) | `git push -u origin 브랜치이름` |
@@ -421,7 +421,7 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 
 #### 이름·메시지 규칙
 
-- **브랜치**: `버전/보드-기능` — 예: `v1/nucleo-stream`, `v1/ground-laptime`, `v2/zybo-safe-suspend`, `fix/nucleo-vsync`
+- **브랜치**: 버전마다 하나 — `v1.1`, `v1.2`, `v2.0`. 그 버전의 기능은 모두 이 브랜치에 커밋하고, 끝나면 PR로 main에 합친 뒤 태그. 급한 버그 수정만 따로 `fix/보드-내용` (예: `fix/nucleo-vsync`)
 - **커밋**: `보드: 무엇을` — 예: `nucleo: 연속 사진 전송 명령 추가`
   - 이슈를 고친 커밋이면 끝에 번호: `nucleo: VSYNC 대기 시간 수정 (#12)`
 - **PR 본문**: 양식(무엇을 / 왜 / 어떻게 확인했나 / 다른 보드 영향)을 채우고, 이슈를 고쳤으면 `Fixes #12` 를 적음 → 합치면 이슈가 자동으로 닫힘
