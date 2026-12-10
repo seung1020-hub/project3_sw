@@ -31,3 +31,10 @@
 ## 로그 형식
 `[ZYB|NUC|GND|EPS|TST][ERR|WRN|INF|DBG][t=ms] MESSAGE key=value ... -> E-CODE`
 에러 코드 뜻: docs/ERROR_CODES.md
+
+## v1.1 changes (branch v1.1)
+- New frame types: CAND 0x14 (Nucleo->Zybo every red frame: x,y,red_cnt(2),red_sum/16(2),red_max,frame(2)), TM 0x22 (Zybo->ground 1 s, 22 B, layout P3_TM_* in p3_proto.h). BEACON payload = lap_ms(4), pass_ms(2). PHOTO_INFO adds codec(0 raw,1 RLE), bytes(2). CMD 7 FAULT_INJECT, 8 FEATURE_SET(arg = P3_FEAT_* bits).
+- Nucleo: any red frame = candidate (FIRE + photo, 3 s hold) + CAND each red frame; 'stream on' prints FRAME + PHOTO hex; tickless idle.
+- Zybo tasks: RadioRx5 NucRx4 Alert4 Supervisor3(SAFE 6) Analysis3 Tc3 EpsRx3 Tm2 Downlink2 Cli1. Analysis confirms fire by CAND flicker/area (ana cmd). Photos RLE-compressed, downlink resumes from next_chunk. SAFE: culprit task (highest-priority expired PL task-wdt channel) vTaskSuspend, Downlink suspends itself, Supervisor priority 6; clear resumes. Features bits for comparison; tests 'inv', 'race'.
+- PL: pl_watchdog ctrl[9:0] ([0] kick [1] clear [9:2] task kicks), status[8:0] ([0] expired [8:1] task expired); pl_trace via gpio_trace (task no. from traceTASK_SWITCHED_IN, run time per task in us).
+- Ground prints 'TM mode=.. batt=..' lines; PC GUI pc_tools/p3_gui.py reads them. Testbed Uno: D2 photointerrupter, D3 sun LED, lap/back, SunTask (ecl start% len%).
