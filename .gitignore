@@ -1,3 +1,4 @@
+# GitHub에 올리지 않는 파일 목록
 # 빌드 결과물 (팀원 배포용 파일은 prebuilt/ 에 따로 있음)
 nucleo/build/
 uno_*/build/
