@@ -1,0 +1,288 @@
+/*
+ * uno_ground.ino — 지상국 Arduino Uno (FreeRTOS)
+ *
+ *  핀: D8 = HC-12 TXD (AltSoftSerial RX), D9 = HC-12 RXD (AltSoftSerial TX), D12 = HC-12 SET (HIGH = 평상)
+ *      D2 = 포토인터럽터 OUT (INT0), D7 = 부저, A1/A2/A3 = RGB LED R/G/B
+ *      D4 = 버튼1 SAFE 해제, D6 = 버튼2 SAFE 진입, A0 = 버튼3 사진 다시 받기 (모두 INPUT_PULLUP, 누르면 GND)
+ *  USB(Serial 115200): PC 모니터 / 시리얼 모니터에 로그와 사진 데이터 출력. 'help' 입력 가능.
+ *
+ *  Task        우선순위  하는 일                                  FreeRTOS 기능
+ *  RadioTask      2      무선 수신 → 경보/사진/위성 상태 처리      binary semaphore(ACK 알림), mutex(무선 송신)
+ *  PassTask       2      포토인터럽터 → BEACON/LOS, 버튼 → CMD     binary semaphore FromISR, ACK 기다리며 재전송
+ *  (Timer)        3      부저·LED 끄기, 위성 신호 끊김 감시        software timer
+ *  RAM이 2 KB라 task는 2개 + timer로 최소화, 사진은 저장하지 않고 받는 즉시 PC로 출력.
+ */
+#include <Arduino_FreeRTOS.h>
+#include <semphr.h>
+#include <timers.h>
+#include <AltSoftSerial.h>
+extern "C" {
+#include "p3_proto.h"
+}
+
+#define PIN_SET   12
+#define PIN_PASS  2
+#define PIN_BUZ   7
+#define PIN_R     A1
+#define PIN_G     A2
+#define PIN_B     A3
+#define PIN_BTN1  4
+#define PIN_BTN2  6
+#define PIN_BTN3  A0
+
+AltSoftSerial radio;
+static SemaphoreHandle_t txMutex, ackSem, passSem, logMutex;
+static TimerHandle_t buzTimer, satTimer;
+static p3_parser_t parser;
+static uint8_t txSeq, waitType, waitSeq;
+static uint8_t passBlockedLevel = HIGH;      /* 포토인터럽터가 가려졌을 때의 출력 레벨 ('pol' 명령으로 반전) */
+static uint8_t inPass, satMode = 0xFF, lastFault;
+static uint16_t rxFrames, crcErr, acksOk, acksFail;
+static uint32_t lastSatHb;
+
+/* ---------------- 로그 ---------------- */
+static void logBegin(const __FlashStringHelper *lv)
+{
+  xSemaphoreTake(logMutex, portMAX_DELAY);
+  Serial.print(F("[GND]["));
+  Serial.print(lv);
+  Serial.print(F("][t="));
+  Serial.print(millis());
+  Serial.print(F("] "));
+}
+static void logEnd() { Serial.println(); xSemaphoreGive(logMutex); }
+static void logLine(const __FlashStringHelper *lv, const __FlashStringHelper *msg) { logBegin(lv); Serial.print(msg); logEnd(); }
+
+extern int __heap_start, *__brkval;
+static int freeRam() { int v; return (int)&v - (__brkval == 0 ? (int)&__heap_start : (int)__brkval); }
+
+static void rgb(uint8_t r, uint8_t g, uint8_t b) { digitalWrite(PIN_R, r); digitalWrite(PIN_G, g); digitalWrite(PIN_B, b); }
+
+/* ---------------- 무선 송신 ---------------- */
+static void radioSendSeq(uint8_t type, uint8_t seq, const uint8_t *p, uint8_t len)
+{
+  uint8_t buf[P3_MAX_FRAME];
+  size_t n = p3_encode(buf, type, seq, p, len);
+  xSemaphoreTake(txMutex, portMAX_DELAY);
+  radio.write(buf, n);
+  radio.flushOutput();
+  xSemaphoreGive(txMutex);
+}
+static void sendAck(uint8_t type, uint8_t seq) { uint8_t p[2] = { type, seq }; radioSendSeq(P3_T_ACK, ++txSeq, p, 2); }
+
+/* ACK 받을 때까지 최대 4번 (300 ms 간격 + 랜덤 대기) */
+static bool radioReliable(uint8_t type, const uint8_t *p, uint8_t len)
+{
+  uint8_t seq = ++txSeq;
+  waitType = type; waitSeq = seq;
+  xSemaphoreTake(ackSem, 0);
+  for (uint8_t i = 0; i <= P3_MAX_RETRY; i++) {
+    if (i) vTaskDelay(pdMS_TO_TICKS(random(20, 140)));
+    radioSendSeq(type, seq, p, len);
+    if (xSemaphoreTake(ackSem, pdMS_TO_TICKS(P3_ACK_TIMEOUT_MS)) == pdTRUE) { waitType = 0; acksOk++; return true; }
+  }
+  waitType = 0; acksFail++;
+  logBegin(F("ERR")); Serial.print(F("RADIO_NO_ACK ")); Serial.print(p3_type_name(type));
+  Serial.print(F(" (satellite off? HC-12 wiring/channel?) -> E-RADIO-ACK")); logEnd();
+  return false;
+}
+
+/* ---------------- 경보음 / 위성 감시 (software timer) ---------------- */
+static void buzzOff(TimerHandle_t) { noTone(PIN_BUZ); rgb(0, inPass, inPass); }
+static void alarm(uint16_t freq, uint16_t ms, bool red) { tone(PIN_BUZ, freq); if (red) rgb(1, 0, 0); xTimerChangePeriod(buzTimer, pdMS_TO_TICKS(ms), 0); xTimerStart(buzTimer, 0); }
+static void satWatch(TimerHandle_t)
+{
+  if (lastSatHb && millis() - lastSatHb > 3500) {          /* 위성 HB 1 s 주기 → 3번 이상 없음 */
+    logLine(F("WRN"), F("SAT_SIGNAL_LOST no satellite heartbeat >3.5s (Zybo running? HC-12?)"));
+    lastSatHb = 0;
+  }
+}
+
+/* ---------------- 수신 처리 ---------------- */
+static void printE4(int32_t v) { Serial.print(v / 10000); Serial.print('.'); int32_t f = v % 10000; if (f < 0) f = -f; if (f < 1000) Serial.print('0'); if (f < 100) Serial.print('0'); if (f < 10) Serial.print('0'); Serial.print(f); }
+static void printHex(const uint8_t *d, uint8_t n) { for (uint8_t i = 0; i < n; i++) { if (d[i] < 16) Serial.print('0'); Serial.print(d[i], HEX); } }
+
+static void handle(const p3_frame_t *f)
+{
+  rxFrames++;
+  if (p3_needs_ack(f->type)) sendAck(f->type, f->seq);
+  switch (f->type) {
+  case P3_T_ACK:
+    if (f->len >= 2 && f->payload[0] == waitType && f->payload[1] == waitSeq) xSemaphoreGive(ackSem);
+    break;
+  case P3_T_ALERT: {
+    int32_t lat = (int32_t)p3_get_u32(&f->payload[1]), lon = (int32_t)p3_get_u32(&f->payload[5]);
+    logBegin(F("INF")); Serial.print(F("ALERT site=")); Serial.print((char)f->payload[0]);
+    Serial.print(F(" lat=")); printE4(lat);
+    Serial.print(F(" lon=")); printE4(lon);
+    Serial.print(F(" photo=")); Serial.print(f->payload[9]); logEnd();
+    alarm(2000, 1500, true);
+    break;
+  }
+  case P3_T_SAT_FAULT:
+    if (lastFault != f->payload[0]) {
+      lastFault = f->payload[0];
+      logBegin(F("ERR")); Serial.print(F("SAT_FAULT reason=")); Serial.print(f->payload[0]);
+      Serial.print(F(" (1=PL watchdog 2=Nucleo HB 3=EPS HB 4=manual) -> press button1 to clear")); logEnd();
+      alarm(600, 2500, true);
+    }
+    break;
+  case P3_T_HEARTBEAT:
+    lastSatHb = millis();
+    if (f->payload[1] != satMode) {
+      satMode = f->payload[1];
+      logBegin(F("INF")); Serial.print(F("SAT_MODE ")); Serial.print(p3_mode_name(satMode)); logEnd();
+      if (satMode == P3_MODE_SAFE) alarm(600, 2500, true);
+      else lastFault = 0;
+    }
+    break;
+  case P3_T_PHOTO_INFO:
+    logBegin(F("INF")); Serial.print(F("PHOTO_INFO id=")); Serial.print(f->payload[0]); logEnd();
+    break;
+  case P3_T_PHOTO_CHUNK:
+    xSemaphoreTake(logMutex, portMAX_DELAY);
+    Serial.print(F("PHOTO_CHUNK id=")); Serial.print(f->payload[0]); Serial.print(F(" idx=")); Serial.print(f->payload[1]);
+    Serial.print(F(" data=")); printHex(&f->payload[2], f->len - 2); Serial.println();
+    xSemaphoreGive(logMutex);
+    break;
+  case P3_T_PONG:
+    logBegin(F("INF")); Serial.print(F("PONG rtt=")); Serial.print(millis() - p3_get_u32(f->payload)); Serial.print(F("ms")); logEnd();
+    break;
+  case P3_T_PING:
+    radioSendSeq(P3_T_PONG, ++txSeq, f->payload, f->len);
+    break;
+  default:
+    logBegin(F("WRN")); Serial.print(F("RX_UNEXPECTED ")); Serial.print(p3_type_name(f->type)); logEnd();
+  }
+}
+
+static void RadioTask(void *)
+{
+  for (;;) {
+    while (radio.available()) {
+      int r = p3_parser_feed(&parser, (uint8_t)radio.read());
+      if (r == 1) handle(&parser.f);
+      else if (r < 0) { crcErr++; logLine(F("WRN"), F("RX_CRC_ERR (radio noise / far away) -> E-LINK-CRC")); }
+    }
+    vTaskDelay(1);
+  }
+}
+
+/* ---------------- 포토인터럽터 / 버튼 / 콘솔 ---------------- */
+static void passIsr() { BaseType_t w = pdFALSE; xSemaphoreGiveFromISR(passSem, &w); if (w) taskYIELD(); }
+
+static void sendCmd(uint8_t code, const __FlashStringHelper *name)
+{
+  uint8_t p[1] = { code };
+  logBegin(F("INF")); Serial.print(F("CMD ")); Serial.print(name); logEnd();
+  if (radioReliable(P3_T_CMD, p, 1)) logLine(F("INF"), F("CMD_ACKED"));
+}
+
+static void passEdge(bool blocked)
+{
+  if (blocked == inPass) return;
+  inPass = blocked;
+  rgb(0, inPass, inPass);
+  logLine(F("INF"), inPass ? F("PASS_START photointerrupter blocked -> BEACON") : F("PASS_END -> LOS"));
+  radioReliable(inPass ? P3_T_BEACON : P3_T_LOS, NULL, 0);
+}
+
+static char line[20];
+static uint8_t lineLen;
+static void console()
+{
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c != '\n' && c != '\r') { if (lineLen < sizeof(line) - 1) line[lineLen++] = c; continue; }
+    if (!lineLen) continue;
+    line[lineLen] = 0; lineLen = 0;
+    if (!strcmp(line, "help")) {
+      xSemaphoreTake(logMutex, portMAX_DELAY);
+      Serial.println(F("help status beacon los clear safe down ping at pol | buttons: D4 clear, D6 safe, A0 photo again"));
+      xSemaphoreGive(logMutex);
+    } else if (!strcmp(line, "status")) {
+      logBegin(F("INF")); Serial.print(F("STATUS pass=")); Serial.print(inPass); Serial.print(F(" photo_pin=")); Serial.print(digitalRead(PIN_PASS));
+      Serial.print(F(" blocked_level=")); Serial.print(passBlockedLevel); Serial.print(F(" sat_mode=")); Serial.print(satMode == 0xFF ? "?" : p3_mode_name(satMode));
+      Serial.print(F(" rx=")); Serial.print(rxFrames); Serial.print(F(" crc_err=")); Serial.print(crcErr);
+      Serial.print(F(" ack_ok=")); Serial.print(acksOk); Serial.print(F(" ack_fail=")); Serial.print(acksFail);
+      Serial.print(F(" stack_free=")); Serial.print(uxTaskGetStackHighWaterMark(NULL)); logEnd();
+    } else if (!strcmp(line, "beacon")) passEdge(true);
+    else if (!strcmp(line, "los")) passEdge(false);
+    else if (!strcmp(line, "clear")) sendCmd(P3_CMD_SAFE_CLEAR, F("SAFE_CLEAR"));
+    else if (!strcmp(line, "safe")) sendCmd(P3_CMD_SAFE_ENTER, F("SAFE_ENTER"));
+    else if (!strcmp(line, "down")) sendCmd(P3_CMD_DOWNLINK_REQ, F("DOWNLINK_REQ"));
+    else if (!strcmp(line, "ping")) { uint8_t p[4]; p3_put_u32(p, millis()); radioSendSeq(P3_T_PING, ++txSeq, p, 4); logLine(F("INF"), F("PING sent")); }
+    else if (!strcmp(line, "pol")) { passBlockedLevel = !passBlockedLevel; logLine(F("INF"), F("photointerrupter polarity inverted")); }
+    else if (!strcmp(line, "at")) {
+      char resp[12]; uint8_t n = 0; uint32_t t0;
+      digitalWrite(PIN_SET, LOW); vTaskDelay(pdMS_TO_TICKS(80));
+      while (radio.available()) radio.read();
+      radio.print(F("AT"));
+      t0 = millis();
+      while (millis() - t0 < 500 && n < sizeof(resp) - 1) { if (radio.available()) { char c = radio.read(); if (c >= 32) resp[n++] = c; } else vTaskDelay(1); }
+      resp[n] = 0;
+      digitalWrite(PIN_SET, HIGH); vTaskDelay(pdMS_TO_TICKS(80));
+      logBegin(strstr(resp, "OK") ? F("INF") : F("ERR")); Serial.print(F("HC12_AT reply='")); Serial.print(resp);
+      Serial.print(strstr(resp, "OK") ? F("' OK") : F("' FAIL (D8<-TXD, D9->RXD, D12->SET, 5V/GND) -> E-RADIO-AT")); logEnd();
+    } else { logBegin(F("WRN")); Serial.print(F("unknown '")); Serial.print(line); Serial.print(F("' (help)")); logEnd(); }
+  }
+}
+
+static void PassTask(void *)
+{
+  uint8_t prevBtn = 0x07;
+  for (;;) {
+    xSemaphoreTake(passSem, pdMS_TO_TICKS(30));         /* 포토인터럽터 인터럽트 또는 30 ms */
+    vTaskDelay(pdMS_TO_TICKS(5));                       /* 떨림 제거 */
+    passEdge(digitalRead(PIN_PASS) == passBlockedLevel);
+
+    uint8_t b = (digitalRead(PIN_BTN1) ? 1 : 0) | (digitalRead(PIN_BTN2) ? 2 : 0) | (digitalRead(PIN_BTN3) ? 4 : 0);
+    uint8_t pressed = prevBtn & ~b;                     /* HIGH → LOW */
+    prevBtn = b;
+    if (pressed & 1) sendCmd(P3_CMD_SAFE_CLEAR, F("SAFE_CLEAR (button1)"));
+    if (pressed & 2) sendCmd(P3_CMD_SAFE_ENTER, F("SAFE_ENTER (button2)"));
+    if (pressed & 4) sendCmd(P3_CMD_DOWNLINK_REQ, F("DOWNLINK_REQ (button3)"));
+    console();
+  }
+}
+
+void setup()
+{
+  Serial.begin(115200);
+  radio.begin(9600);
+  pinMode(PIN_SET, OUTPUT); digitalWrite(PIN_SET, HIGH);
+  pinMode(PIN_PASS, INPUT_PULLUP);
+  pinMode(PIN_BUZ, OUTPUT);
+  pinMode(PIN_R, OUTPUT); pinMode(PIN_G, OUTPUT); pinMode(PIN_B, OUTPUT);
+  pinMode(PIN_BTN1, INPUT_PULLUP); pinMode(PIN_BTN2, INPUT_PULLUP); pinMode(PIN_BTN3, INPUT_PULLUP);
+  randomSeed(analogRead(A5));
+  p3_parser_init(&parser);
+
+  Serial.println();
+  Serial.println(F("=========================================="));
+  Serial.println(F(" P3 GROUND STATION (Uno, FreeRTOS) fw 1.0.0"));
+  Serial.println(F(" HC-12 D8/D9 9600 | photointerrupter D2 | type help"));
+  Serial.println(F("=========================================="));
+
+  txMutex = xSemaphoreCreateMutex();
+  logMutex = xSemaphoreCreateMutex();
+  ackSem = xSemaphoreCreateBinary();
+  passSem = xSemaphoreCreateBinary();
+  buzTimer = xTimerCreate("buz", pdMS_TO_TICKS(500), pdFALSE, NULL, buzzOff);
+  satTimer = xTimerCreate("sat", pdMS_TO_TICKS(1000), pdTRUE, NULL, satWatch);
+  if (!txMutex || !logMutex || !ackSem || !passSem || !buzTimer || !satTimer) { Serial.println(F("[GND][ERR] OUT_OF_RAM creating objects -> E-UNO-RAM")); for (;;); }
+  xTimerStart(satTimer, 0);
+  attachInterrupt(digitalPinToInterrupt(PIN_PASS), passIsr, CHANGE);
+
+  if (xTaskCreate(RadioTask, "Radio", 180, NULL, 2, NULL) != pdPASS ||
+      xTaskCreate(PassTask, "Pass", 220, NULL, 2, NULL) != pdPASS) {
+    Serial.println(F("[GND][ERR] OUT_OF_RAM creating tasks -> E-UNO-RAM")); for (;;);
+  }
+  /* 부팅 점검: RGB 순서대로, 부저 짧게 */
+  rgb(1, 0, 0); delay(150); rgb(0, 1, 0); delay(150); rgb(0, 0, 1); delay(150); rgb(0, 0, 0);
+  tone(PIN_BUZ, 1500, 80);
+  Serial.print(F("[GND][INF][t=")); Serial.print(millis()); Serial.print(F("] SELFTEST photointerrupter_pin=")); Serial.print(digitalRead(PIN_PASS));
+  Serial.print(F(" (block it: value must change) free_ram~")); Serial.println(freeRam());
+}
+
+void loop() { }   /* FreeRTOS idle task에서 호출됨 — 사용 안 함 */

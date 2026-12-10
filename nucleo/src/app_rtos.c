@@ -1,0 +1,249 @@
+/*
+ * app_rtos.c — FreeRTOS 모드 (기본)
+ *
+ *  Task            우선순위  하는 일                                   FreeRTOS 기능
+ *  LinkRxTask         5      Zybo 명령 수신·즉시 처리                  stream buffer (ISR→task)
+ *  CaptureTask        4      200 ms마다 촬영 시작, VSYNC 완료 대기     vTaskDelayUntil, notification FromISR, event group 대기
+ *  ReportTask         3      보낼 메시지 큐에서 꺼내 Zybo로 송신       queue (산불은 SendToFront), mutex(UART)
+ *  ProcessTask        2      FIFO 읽기 → 32x24 → 빨강 판정             notification, event group(2프레임 확인)
+ *  CliTask            1      디버그 콘솔 명령, LED                     -
+ *  (Timer)            6      heartbeat 100 ms, 측정 2 s                software timer (auto-reload)
+ */
+#include <string.h>
+#include "board.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+#include "timers.h"
+#include "event_groups.h"
+#include "stream_buffer.h"
+
+extern uint8_t g_force_photo, g_test_fire, g_photo_id;
+
+typedef struct { uint8_t type, len; uint8_t p[P3_MAX_PAYLOAD]; } out_msg_t;
+
+static TaskHandle_t s_capture, s_process;
+static QueueHandle_t s_outq;
+static EventGroupHandle_t s_ev;
+static StreamBufferHandle_t s_rx_sb;
+static TimerHandle_t s_hb_timer, s_meas_timer;
+static frame_result_t s_frame;
+
+#define EV_CAM_ENABLED  (1u << 0)   /* NOMINAL/LOWPWR 모드일 때만 촬영 */
+#define EV_RED_PREV     (1u << 1)   /* 바로 전 프레임에 빨강 있었음 */
+#define EV_FIRE_HOLD    (1u << 2)   /* 산불 보고 직후 쿨다운 */
+
+static void out(uint8_t type, const uint8_t *p, uint8_t len, int urgent)
+{
+    /* timer 콜백(HB, MEAS)에서는 기다리지 않음 (timer task를 막으면 안 됨) */
+    TickType_t wait = (xTaskGetCurrentTaskHandle() == xTimerGetTimerDaemonTaskHandle()) ? 0 : pdMS_TO_TICKS(urgent ? 20 : 50);
+    out_msg_t m;
+    m.type = type; m.len = len;
+    memcpy(m.p, p, len);
+    if (urgent) {
+        if (xQueueSendToFront(s_outq, &m, wait) != pdPASS) LOGW("OUTQ_FULL urgent %s dropped", p3_type_name(type));
+    } else if (xQueueSend(s_outq, &m, wait) != pdPASS) {
+        if (type != P3_T_HEARTBEAT) LOGW("OUTQ_FULL %s dropped -> E-NUC-Q", p3_type_name(type));
+    }
+}
+
+static void vsync_cb(void)
+{
+    BaseType_t woken = pdFALSE;
+    g_meas.vsync_seen++;
+    if (cam_vsync_isr()) vTaskNotifyGiveFromISR(s_capture, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+static void hb_cb(TimerHandle_t t)
+{
+    uint8_t p[5];
+    (void)t;
+    p[0] = P3_BOARD_NUCLEO; p[1] = g_sat_mode;
+    p3_put_u16(&p[2], (uint16_t)(millis() / 1000));
+    p[4] = (uint8_t)((g_cam.ok ? 1 : 0) | (g_cam.sim ? 2 : 0) | 0x80 /* RTOS */);
+    out(P3_T_HEARTBEAT, p, 5, 0);
+}
+
+static void meas_cb(TimerHandle_t t)
+{
+    uint8_t p[11];
+    uint32_t avg = g_meas.cmd_count ? g_meas.cmd_lat_sum / g_meas.cmd_count : 0;
+    (void)t;
+    p[0] = 0; /* 0 = FreeRTOS */
+    p3_put_u16(&p[1], (uint16_t)g_cam.frames_ok);
+    p3_put_u16(&p[3], (uint16_t)g_cam.frames_bad);
+    p3_put_u16(&p[5], (uint16_t)g_meas.vsync_missed);
+    p3_put_u16(&p[7], (uint16_t)g_meas.cmd_lat_max);
+    p3_put_u16(&p[9], (uint16_t)avg);
+    out(P3_T_MEAS, p, 11, 0);
+}
+
+static void link_rx_task(void *arg)
+{
+    uint8_t c;
+    (void)arg;
+    for (;;) {
+        if (xStreamBufferReceive(s_rx_sb, &c, 1, portMAX_DELAY) == 1) {
+            int r = p3_parser_feed(&g_link_parser, c);
+            if (r == 1) {
+                app_handle_frame(&g_link_parser.f, g_link_last_rx_ms);
+                /* 모드가 바뀌면 촬영 허용 bit 갱신 */
+                if (g_sat_mode == P3_MODE_SAFE) xEventGroupClearBits(s_ev, EV_CAM_ENABLED);
+                else xEventGroupSetBits(s_ev, EV_CAM_ENABLED);
+            } else if (r < 0) {
+                LOGW("LINK_RX_CRC_ERR total=%u (noise or wrong baud) -> E-LINK-CRC", g_link_parser.crc_err);
+            }
+        }
+    }
+}
+
+static void capture_task(void *arg)
+{
+    TickType_t last = xTaskGetTickCount();
+    (void)arg;
+    for (;;) {
+        /* SAFE 모드면 여기서 멈춰 기다림 (event group) */
+        xEventGroupWaitBits(s_ev, EV_CAM_ENABLED, pdFALSE, pdTRUE, portMAX_DELAY);
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(g_sat_mode == P3_MODE_LOWPWR ? 1000 : 200));
+
+        if (g_cam.sim || !g_cam.ok) {
+            xTaskNotifyGive(s_process);              /* 가짜 영상 */
+            continue;
+        }
+        ulTaskNotifyTake(pdTRUE, 0);                 /* 남은 알림 비우기 */
+        cam_arm();
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(400)) == 0) {
+            g_cam.timeouts++;
+            LOGE("CAM_VSYNC_TIMEOUT no frame in 400ms (check VSYNC=PA0, WEN=PA4, WRST=PB12) -> E-NUC-CAM3");
+            continue;
+        }
+        xTaskNotifyGive(s_process);
+    }
+}
+
+static void send_photo(const uint8_t *img, uint8_t id)
+{
+    uint8_t p[P3_MAX_PAYLOAD], i;
+    p[0] = id; p[1] = P3_PHOTO_W; p[2] = P3_PHOTO_H; p[3] = P3_PHOTO_CHUNKS;
+    out(P3_T_PHOTO_INFO, p, 4, 0);
+    for (i = 0; i < P3_PHOTO_CHUNKS; i++) {
+        p[0] = id; p[1] = i;
+        memcpy(&p[2], img + i * P3_CHUNK_DATA, P3_CHUNK_DATA);
+        out(P3_T_PHOTO_CHUNK, p, 2 + P3_CHUNK_DATA, 0);
+    }
+}
+
+static void process_task(void *arg)
+{
+    static uint16_t frame_no;
+    static TickType_t hold_until;
+    (void)arg;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (g_cam.sim || !g_cam.ok) cam_sim_frame(&s_frame, millis());
+        else cam_read_frame(&s_frame);
+        frame_no++;
+
+        if (g_test_fire) { g_test_fire--; s_frame.red_cnt = 99; s_frame.cx = 16; s_frame.cy = 12; }
+
+        if (xTaskGetTickCount() > hold_until) xEventGroupClearBits(s_ev, EV_FIRE_HOLD);
+
+        if (s_frame.red_cnt >= g_red_pixels_min) {
+            EventBits_t b = xEventGroupGetBits(s_ev);
+            LOGD("RED frame=%u cnt=%u at (%u,%u)", frame_no, s_frame.red_cnt, s_frame.cx, s_frame.cy);
+            if ((b & EV_RED_PREV) && !(b & EV_FIRE_HOLD)) {
+                /* 2프레임 연속 빨강 → 산불 확정 */
+                uint8_t p[6];
+                g_photo_id++;
+                p[0] = s_frame.cx; p[1] = s_frame.cy; p[2] = (uint8_t)(s_frame.red_cnt > 255 ? 255 : s_frame.red_cnt);
+                p3_put_u16(&p[3], frame_no);
+                p[5] = g_photo_id;
+                out(P3_T_FIRE, p, 6, 1);                       /* 산불은 큐 맨 앞에 */
+                send_photo(s_frame.img, g_photo_id);
+                LOGI("FIRE_CONFIRMED x=%u y=%u red=%u photo_id=%u", s_frame.cx, s_frame.cy, s_frame.red_cnt, g_photo_id);
+                xEventGroupSetBits(s_ev, EV_FIRE_HOLD);
+                hold_until = xTaskGetTickCount() + pdMS_TO_TICKS(3000);
+            }
+            xEventGroupSetBits(s_ev, EV_RED_PREV);
+        } else {
+            xEventGroupClearBits(s_ev, EV_RED_PREV);
+        }
+
+        if (g_force_photo) {
+            g_force_photo = 0;
+            g_photo_id++;
+            send_photo(s_frame.img, g_photo_id);
+            photo_print_ascii(s_frame.img);
+            photo_print_hex(g_photo_id, s_frame.img);
+            LOGI("SNAP red_cnt=%u center=(%u,%u) read_ms=%lu", s_frame.red_cnt, s_frame.cx, s_frame.cy, (unsigned long)g_cam.last_read_ms);
+            LOGI("PHOTO_SENT id=%u (CAPTURE_NOW)", g_photo_id);
+        }
+    }
+}
+
+static void report_task(void *arg)
+{
+    out_msg_t m;
+    (void)arg;
+    for (;;) {
+        if (xQueueReceive(s_outq, &m, portMAX_DELAY) == pdPASS)
+            link_send(m.type, m.p, m.len);
+    }
+}
+
+static void cli_task(void *arg)
+{
+    uint32_t n = 0;
+    (void)arg;
+    for (;;) {
+        int c;
+        while ((c = con_getc()) >= 0) cli_feed(c);
+        /* LED: 평상 1초 깜빡, SAFE 켜짐, 카메라 없음 빠르게 */
+        n++;
+        if (g_sat_mode == P3_MODE_SAFE) led_set(1);
+        else if (!g_cam.ok && !g_cam.sim) led_set((n / 2) & 1);
+        else led_set((n / 10) & 1);
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+
+void app_print_tasks(void)
+{
+    con_printf("task stack free (words): LinkRx=%u Capture=%u Process=%u Report=%u Cli=%u heap_free=%u\n",
+        (unsigned)uxTaskGetStackHighWaterMark(xTaskGetHandle("LinkRx")),
+        (unsigned)uxTaskGetStackHighWaterMark(s_capture),
+        (unsigned)uxTaskGetStackHighWaterMark(s_process),
+        (unsigned)uxTaskGetStackHighWaterMark(xTaskGetHandle("Report")),
+        (unsigned)uxTaskGetStackHighWaterMark(xTaskGetHandle("Cli")),
+        (unsigned)xPortGetFreeHeapSize());
+}
+
+void app_rtos_start(void)
+{
+    s_outq   = xQueueCreate(40, sizeof(out_msg_t));
+    s_ev     = xEventGroupCreate();
+    s_rx_sb  = xStreamBufferCreate(128, 1);
+    configASSERT(s_outq && s_ev && s_rx_sb);
+    link_hw_set_rtos(s_rx_sb);
+
+    xTaskCreate(link_rx_task, "LinkRx",  160, NULL, 5, NULL);
+    xTaskCreate(capture_task, "Capture", 128, NULL, 4, &s_capture);
+    xTaskCreate(report_task,  "Report",  160, NULL, 3, NULL);
+    xTaskCreate(process_task, "Process", 256, NULL, 2, &s_process);
+    xTaskCreate(cli_task,     "Cli",     256, NULL, 1, NULL);
+
+    s_hb_timer   = xTimerCreate("hb",   pdMS_TO_TICKS(P3_HB_PERIOD_MS), pdTRUE, NULL, hb_cb);
+    s_meas_timer = xTimerCreate("meas", pdMS_TO_TICKS(2000), pdTRUE, NULL, meas_cb);
+    xTimerStart(s_hb_timer, 0);
+    xTimerStart(s_meas_timer, 0);
+
+    xEventGroupSetBits(s_ev, EV_CAM_ENABLED);
+    vsync_set_callback(vsync_cb);
+    vsync_irq_enable(1);
+
+    LOGI("RTOS_START 5 tasks + 2 timers (FreeRTOS mode)");
+    vTaskStartScheduler();
+    LOGE("SCHEDULER_RETURNED (heap too small) -> E-NUC-FAULT");
+    for (;;) { }
+}

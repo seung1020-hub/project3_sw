@@ -1,0 +1,26 @@
+# 빌드 결과물 (팀원 배포용 파일은 prebuilt/ 에 따로 있음)
+nucleo/build/
+uno_*/build/
+zybo/sw/Debug/
+zybo/sw/Release/
+_ide/
+.metadata/
+*.o
+*.d
+*.su
+*.cyclo
+*.elf
+*.map
+
+# PC 도구 실행 결과
+pc_tools/logs/
+pc_tools/photos/
+__pycache__/
+*.pyc
+
+# OS·에디터
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+~$*
