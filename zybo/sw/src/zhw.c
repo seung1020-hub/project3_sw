@@ -145,7 +145,36 @@ void link_send_ack(link_id_t id, uint8_t type, uint8_t seq)
 
 /* ---------------- 무선 신뢰 전송 ---------------- */
 static SemaphoreHandle_t s_radio_txn;     /* 한 번에 한 transaction (mutex, priority inheritance) */
+static SemaphoreHandle_t s_radio_bsem;    /* 효과 비교용: 같은 역할의 binary semaphore (우선순위 상속 없음) */
 static SemaphoreHandle_t s_ack_sem;       /* ACK 도착 알림 (binary semaphore) */
+
+void radio_init(void)                     /* app_start에서 task 만들기 전에 한 번 */
+{
+    s_radio_bsem = xSemaphoreCreateBinary();
+    xSemaphoreGive(s_radio_bsem);
+    s_ack_sem = xSemaphoreCreateBinary();
+    s_radio_txn = xSemaphoreCreateMutex();
+    configASSERT(s_radio_bsem && s_ack_sem && s_radio_txn);
+}
+/* P3_FEAT_MUTEX 켬 = mutex(우선순위 상속), 끔 = binary semaphore. 잡은 객체를 돌려줌 */
+static SemaphoreHandle_t radio_lock(TickType_t wait)
+{
+    SemaphoreHandle_t s;
+    s = (g_sat.features & P3_FEAT_MUTEX) ? s_radio_txn : s_radio_bsem;
+    return xSemaphoreTake(s, wait) == pdTRUE ? s : NULL;
+}
+void radio_lock_test(int take)
+{
+    static SemaphoreHandle_t held;
+    if (take) held = radio_lock(portMAX_DELAY);
+    else if (held) { xSemaphoreGive(held); held = NULL; }
+}
+void radio_send_plain(uint8_t type, const uint8_t *p, uint8_t len)
+{
+    SemaphoreHandle_t s = radio_lock(pdMS_TO_TICKS(400));   /* 사진 조각의 ACK 대기 중에는 끼어들지 않음 */
+    link_send(LINK_HC12, type, p, len);
+    if (s) xSemaphoreGive(s);
+}
 static volatile uint8_t  s_wait_type, s_wait_seq;
 static uint32_t s_rand = 12345;
 static uint32_t rnd(void) { s_rand = s_rand * 1103515245u + 12345u + ms_now(); return (s_rand >> 16) & 0x7FFF; }
@@ -159,8 +188,7 @@ int radio_send_reliable(uint8_t type, const uint8_t *p, uint8_t len, int backoff
 {
     int attempt, ok = 0;
     uint8_t seq;
-    if (!s_radio_txn) { s_radio_txn = xSemaphoreCreateMutex(); s_ack_sem = xSemaphoreCreateBinary(); }
-    xSemaphoreTake(s_radio_txn, portMAX_DELAY);
+    SemaphoreHandle_t lock = radio_lock(portMAX_DELAY);
     taskENTER_CRITICAL();
     seq = ++g_link[LINK_HC12].seq;
     taskEXIT_CRITICAL();
@@ -170,13 +198,14 @@ int radio_send_reliable(uint8_t type, const uint8_t *p, uint8_t len, int backoff
         if (attempt > 0) {
             uint32_t w = backoff ? 20 + rnd() % 120 : 10;   /* half-duplex 충돌 피하기: 랜덤 대기 */
             LOGW("RADIO_RETRY %s seq=%u try=%d wait=%lums", p3_type_name(type), seq, attempt, (unsigned long)w);
+            g_sat.radio_retry++;
             vTaskDelay(pdMS_TO_TICKS(w));
         }
         link_send_seq(LINK_HC12, type, seq, p, len);
         if (xSemaphoreTake(s_ack_sem, pdMS_TO_TICKS(P3_ACK_TIMEOUT_MS)) == pdTRUE) { ok = 1; break; }
     }
     s_wait_type = 0;
-    xSemaphoreGive(s_radio_txn);
+    if (lock) xSemaphoreGive(lock);
     if (!ok) LOGE("RADIO_NO_ACK %s seq=%u after %d tries (ground off? HC-12 wiring/channel?) -> E-RADIO-ACK", p3_type_name(type), seq, P3_MAX_RETRY + 1);
     return ok;
 }
@@ -209,21 +238,64 @@ void gpio_rgb(int which, int r, int g, int b)
 void hc12_set_pin(int level) { taskENTER_CRITICAL(); if (level) s_out |= 0x200; else s_out &= ~0x200u; out_apply(); taskEXIT_CRITICAL(); }
 
 /* ---------------- PL watchdog ---------------- */
-void wdt_kick(void)  { s_wdt_out ^= 1u; Xil_Out32(GPIO_WDT_BASE + GP_DATA, s_wdt_out); g_sat.wdt_kicks++; }
+static void wdt_out(void) { Xil_Out32(GPIO_WDT_BASE + GP_DATA, s_wdt_out); }
+void wdt_kick(void)  { taskENTER_CRITICAL(); s_wdt_out ^= 1u; wdt_out(); taskEXIT_CRITICAL(); g_sat.wdt_kicks++; }
+void wdt_task_kick(int taskno)
+{
+    if (taskno < TN_RADIO || taskno > TN_TC) return;
+    taskENTER_CRITICAL();
+    s_wdt_out ^= 1u << (2 + taskno - TN_RADIO);
+    wdt_out();
+    taskEXIT_CRITICAL();
+}
 void wdt_clear(void)
 {
-    Xil_Out32(GPIO_WDT_BASE + GP_DATA, s_wdt_out | 2u);
+    taskENTER_CRITICAL(); Xil_Out32(GPIO_WDT_BASE + GP_DATA, s_wdt_out | 2u); taskEXIT_CRITICAL();
     vTaskDelay(1);
-    Xil_Out32(GPIO_WDT_BASE + GP_DATA, s_wdt_out);
+    taskENTER_CRITICAL(); wdt_out(); taskEXIT_CRITICAL();
     vPortEnableInterrupt(IRQ_WDT);        /* 만료 때 꺼둔 인터럽트 다시 켜기 */
 }
 int wdt_expired(void) { return (int)(Xil_In32(GPIO_WDT_BASE + GP_DATA2) & 1u); }
+uint32_t wdt_task_expired(void) { return (Xil_In32(GPIO_WDT_BASE + GP_DATA2) >> 1) & 0xFFu; }
+
+/* ---------------- PL hardware trace ---------------- */
+static uint32_t s_trace_out;
+void p3_trace_switched_in(unsigned long n)
+{
+    /* 스케줄러 안(critical)에서 호출됨: 레지스터 한 번 쓰기만 */
+    if (!GPIO_TRACE_BASE) return;
+    s_trace_out = (s_trace_out & ~0xFu) | ((uint32_t)n & 0xFu);
+    Xil_Out32(GPIO_TRACE_BASE + GP_DATA, s_trace_out);
+}
+uint32_t trace_read(int sel)
+{
+    uint32_t v;
+    if (!GPIO_TRACE_BASE) return 0;
+    taskENTER_CRITICAL();
+    s_trace_out = (s_trace_out & ~(0x1Fu << 4)) | ((uint32_t)(sel & 0x1F) << 4);
+    Xil_Out32(GPIO_TRACE_BASE + GP_DATA, s_trace_out);
+    (void)Xil_In32(GPIO_TRACE_BASE + GP_DATA2);           /* PL이 한 클럭 뒤에 바꾸므로 한 번 버림 */
+    v = Xil_In32(GPIO_TRACE_BASE + GP_DATA2);
+    taskEXIT_CRITICAL();
+    return v;
+}
+void trace_clear(void)
+{
+    if (!GPIO_TRACE_BASE) return;
+    taskENTER_CRITICAL(); Xil_Out32(GPIO_TRACE_BASE + GP_DATA, s_trace_out | (1u << 9)); taskEXIT_CRITICAL();
+    vTaskDelay(1);
+    taskENTER_CRITICAL(); Xil_Out32(GPIO_TRACE_BASE + GP_DATA, s_trace_out); taskEXIT_CRITICAL();
+}
 
 /* 만료 → 이 ISR (CPU가 task 하나에 묶여 있어도 인터럽트는 들어옴) */
 static void fault_cb(void *a, uint32_t b)
 {
     (void)a; (void)b;
     /* timer task(가장 높은 우선순위)에서 실행됨 */
+    if (!(g_sat.features & P3_FEAT_PL_WDT)) {
+        LOGW("PL_WATCHDOG_EXPIRED but PL watchdog feature OFF (comparison) -> no SAFE, fault not handled");
+        return;
+    }
     LOGE("PL_WATCHDOG_EXPIRED a task stopped kicking for 0.5s -> SAFE mode, LD3 on -> E-ZYB-WDT");
     app_enter_safe(P3_FAULT_WDT);
 }
@@ -236,6 +308,11 @@ static void wdt_isr(void *ref)
     (void)ref;
     vPortDisableInterrupt(IRQ_WDT);       /* level 인터럽트라 해제 전까지 끔 */
     g_sat.wdt_expire_count++;
+    if (!(g_sat.features & P3_FEAT_PL_WDT)) {               /* 비교용: PL watchdog 끔 → 알리기만 */
+        xTimerPendFunctionCallFromISR(fault_cb, NULL, 0, &woken);
+        portYIELD_FROM_ISR(woken);
+        return;
+    }
     g_sat.mode = P3_MODE_SAFE;
     g_sat.fault_reason = P3_FAULT_WDT;
     /* 지상국에 즉시 알림 (task를 거치지 않고 FIFO에 바로) */

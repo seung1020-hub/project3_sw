@@ -25,13 +25,18 @@ static void help(void)
         "wdt stop          stop kicking the PL watchdog (expires in 0.5 s)\r\n"
         "cal A|B|C         save current turntable angle as fire site A/B/C\r\n"
         "photos            list stored photos\r\n"
+        "feat [hex]        FreeRTOS features on/off for comparison (1 alert_front 2 mutex 4 count_sem 8 pl_wdt 10 suspend, 1F = all)\r\n"
+        "ana               2nd check settings | ana on|off | ana <frames> <flicker> <area_min> <area_max> <window_ms>\r\n"
+        "trace [clear]     PL hardware trace: run time per task, task switches\r\n"
+        "inv [n]           priority inversion test n times (lock = Mutex if feat bit 2 on)\r\n"
+        "race [n]          shared counter test n times (Counting semaphore if feat bit 4 on)\r\n"
         "log 0..3          0=ERR 1=WRN 2=INF 3=DBG\r\n"
         "Buttons: BTN0 fault, BTN1 clear, BTN2 fake fire, BTN3 status | SW0 pass on, SW1 debug log\r\n");
 }
 
 static void print_tasks(void)
 {
-    const char *names[] = { "RadioRx", "NucRx", "Alert", "Supervisor", "EpsRx", "Downlink", "Cli" };
+    const char *names[] = { "RadioRx", "NucRx", "Alert", "Supervisor", "Analysis", "Tc", "EpsRx", "Tm", "Downlink", "Cli" };
     unsigned i;
     for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         TaskHandle_t h = xTaskGetHandle(names[i]);
@@ -59,6 +64,25 @@ void app_print_status(void)
             (unsigned long)g_sat.alerts_failed, (unsigned long)g_sat.photos_rx, (unsigned long)g_sat.photos_down,
             (unsigned long)uxSemaphoreGetCount(g_photo_free));
     zprintf("sites (deg) : A=%u B=%u C=%u\r\n", g_sat.site_deg[0], g_sat.site_deg[1], g_sat.site_deg[2]);
+    zprintf("fire        : candidates=%lu confirmed=%lu rejected=%lu  alert_max=%lums  radio_retry=%lu\r\n", (unsigned long)g_sat.cand_count,
+            (unsigned long)g_sat.fire_count, (unsigned long)g_sat.reject_count, (unsigned long)g_sat.alert_max_ms, (unsigned long)g_sat.radio_retry);
+    zprintf("task wdt    : expired=0x%02lX (bit i = task no. i+1)  fault_detail=%u  suspended_bits=0x%03lX\r\n",
+            (unsigned long)wdt_task_expired(), g_sat.fault_detail, (unsigned long)g_sat.suspended);
+    zprintf("features    : 0x%02X  ana: %s frames>=%u flicker>=%u area %u..%u window %ums\r\n", g_sat.features, g_ana.enabled ? "on" : "off",
+            g_ana.min_frames, g_ana.flick_min, g_ana.area_min, g_ana.area_max, g_ana.window_ms);
+}
+
+static void print_trace(void)
+{
+    static const char *tn[16] = { "other", "RadioRx", "NucRx", "EpsRx", "Alert", "Downlink", "Cli", "Analysis", "Tc",
+                                  "Supervisor", "Tm", "timer", "idle", "test1", "test2", "test3" };
+    uint32_t total = trace_read(17), i;
+    zprintf("---- PL hardware trace (no CPU cost) total=%lu us switches=%lu ----\r\n", (unsigned long)total, (unsigned long)trace_read(16));
+    for (i = 0; i < 16; i++) {
+        uint32_t us = trace_read((int)i);
+        if (us) zprintf("  %2lu %-10s %10lu us  %3lu.%01lu %%\r\n", (unsigned long)i, tn[i], (unsigned long)us,
+                        (unsigned long)(total ? (uint64_t)us * 100 / total : 0), (unsigned long)(total ? ((uint64_t)us * 1000 / total) % 10 : 0));
+    }
 }
 
 static void hc12_at(void)
@@ -90,7 +114,7 @@ static void exec(char *l)
     if (!strcmp(a, "help") || !strcmp(a, "?")) help();
     else if (!strcmp(a, "status")) app_print_status();
     else if (!strcmp(a, "tasks")) print_tasks();
-    else if (!strcmp(a, "fault")) { LOGW("FAULT_INJECT Alert task will loop forever -> watch LD3 within 0.5 s"); g_sat.fault_inject = 1; }
+    else if (!strcmp(a, "fault")) { LOGW("FAULT_INJECT Alert task will loop forever -> watch LD3 within 0.5 s"); g_sat.fault_t0_ms = ms_now(); g_sat.fault_inject = 1; }
     else if (!strcmp(a, "clear")) app_clear_safe("console clear");
     else if (!strcmp(a, "fire")) app_fake_fire();
     else if (!strcmp(a, "pass") && b) {
@@ -122,6 +146,24 @@ static void exec(char *l)
             zprintf("slot %d: used=%u complete=%u id=%u chunks=0x%08lX\r\n", i, g_photo[i].used, g_photo[i].complete, g_photo[i].id, (unsigned long)g_photo[i].got_mask);
     }
     else if (!strcmp(a, "log") && b) { g_log_level = atoi(b); zprintf("log level %d\r\n", g_log_level); }
+    else if (!strcmp(a, "feat")) { if (b) app_set_features((uint8_t)strtol(b, NULL, 16)); else zprintf("features 0x%02X\r\n", g_sat.features); }
+    else if (!strcmp(a, "ana")) {
+        if (b && !strcmp(b, "on")) g_ana.enabled = 1;
+        else if (b && !strcmp(b, "off")) g_ana.enabled = 0;
+        else if (b) {
+            char *d = strtok(NULL, " "), *e = strtok(NULL, " "), *f = strtok(NULL, " ");
+            g_ana.min_frames = (uint8_t)atoi(b);
+            if (c) g_ana.flick_min = (uint8_t)atoi(c);
+            if (d) g_ana.area_min = (uint16_t)atoi(d);
+            if (e) g_ana.area_max = (uint16_t)atoi(e);
+            if (f) g_ana.window_ms = (uint16_t)atoi(f);
+        }
+        zprintf("ana %s frames>=%u flicker>=%u area %u..%u window %ums\r\n", g_ana.enabled ? "on" : "off", g_ana.min_frames,
+                g_ana.flick_min, g_ana.area_min, g_ana.area_max, g_ana.window_ms);
+    }
+    else if (!strcmp(a, "trace")) { if (b && !strcmp(b, "clear")) { trace_clear(); zprintf("trace cleared\r\n"); } else print_trace(); }
+    else if (!strcmp(a, "inv")) app_test_inversion(b ? atoi(b) : 5);
+    else if (!strcmp(a, "race")) app_test_race(b ? atoi(b) : 5);
     else zprintf("unknown '%s' (type help)\r\n", a);
 }
 
@@ -140,7 +182,7 @@ void cli_task(void *arg)
         }
         btn = gpio_buttons(); sw = gpio_switches();
         edge = btn & ~prev_btn; prev_btn = btn;
-        if (edge & 1) { LOGW("BTN0 FAULT_INJECT"); g_sat.fault_inject = 1; }
+        if (edge & 1) { LOGW("BTN0 FAULT_INJECT"); g_sat.fault_t0_ms = ms_now(); g_sat.fault_inject = 1; }
         if (edge & 2) app_clear_safe("BTN1");
         if (edge & 4) { LOGI("BTN2 fake fire"); app_fake_fire(); }
         if (edge & 8) app_print_status();
@@ -150,7 +192,7 @@ void cli_task(void *arg)
         g_log_level = (sw & 2) ? LOG_DBG : (g_log_level == LOG_DBG ? LOG_INF : g_log_level);
         if (g_sat.mode == P3_MODE_BOOT) gpio_rgb(5, (n >> 2) & 1, (n >> 2) & 1, (n >> 2) & 1);
         n++;
-        xEventGroupSetBits(g_ev, EV_ALIVE_CLI);
+        alive(EV_ALIVE_CLI, TN_CLI);
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 }

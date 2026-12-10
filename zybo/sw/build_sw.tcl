@@ -21,7 +21,31 @@ catch { domain active $dom }
 catch { bsp config tick_rate 1000 }
 catch { bsp config total_heap_size 262144 }
 catch { bsp config max_priorities 8 }
+catch { bsp config use_trace_facility true }
+catch { bsp config use_tickless_idle false }
+catch { bsp config message_buffer true }
 catch { bsp regenerate }
+platform generate
+
+# v1.1: FreeRTOS trace hook -> PL hardware trace (pl_trace.v)
+#  BSP FreeRTOSConfig.h has no option for traceTASK_SWITCHED_IN, so append it to every copy and rebuild the BSP.
+proc p3_find {dir name} {
+    set out {}
+    foreach f [glob -nocomplain -directory $dir -types f $name] { lappend out $f }
+    foreach d [glob -nocomplain -directory $dir -types d *] { set out [concat $out [p3_find $d $name]] }
+    return $out
+}
+set hook "\n/* P3 v1.1: hardware trace hook (added by build_sw.tcl) */\n#ifndef __ASSEMBLER__\n#ifndef P3_TRACE_HOOK\n#define P3_TRACE_HOOK\nextern void p3_trace_switched_in(unsigned long n);\n#define traceTASK_SWITCHED_IN() p3_trace_switched_in((unsigned long)pxCurrentTCB->uxTaskNumber)\n#endif\n#endif\n"
+set npatched 0
+foreach f [p3_find "$ws/p3_platform" FreeRTOSConfig.h] {
+    set fd [open $f r]; set txt [read $fd]; close $fd
+    if {[string first "P3_TRACE_HOOK" $txt] < 0} {
+        set fd [open $f a]; puts $fd $hook; close $fd
+        incr npatched
+    }
+}
+puts "P3_SW: trace hook added to $npatched FreeRTOSConfig.h file(s)"
+if {$npatched == 0} { puts "P3_SW_WARN: FreeRTOSConfig.h not found -> hardware trace shows task 0 only (other features work)" }
 platform generate
 puts "P3_SW: domain = $dom"
 

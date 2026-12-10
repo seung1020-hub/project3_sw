@@ -1,16 +1,20 @@
 /*
- * zapp.c — 위성 OBC 동작 (FreeRTOS task)
+ * zapp.c — 위성 OBC 동작 (FreeRTOS task)  v1.1
  *
- *  Task          우선순위  하는 일                                       FreeRTOS 기능
- *  RadioRx          5      HC-12 수신: BEACON/LOS/ACK/CMD/PING            stream buffer(ISR→task), ACK → binary semaphore
- *  NucRx            4      Nucleo 수신: FIRE, 사진 조각, HB, 측정          stream buffer, counting semaphore(사진 칸)
- *  Alert            4      경보 큐 → 무선 신뢰 전송 (결함 주입 대상)       queue(SendToFront), mutex(무선 transaction)
- *  Supervisor       3      100 ms: heartbeat 감시, 모드, watchdog kick     vTaskDelayUntil, event group WaitBits, queue Peek
- *  EpsRx            3      EPS 전력 상태                                   queue Overwrite (mailbox)
- *  Downlink         2      패스(EV_PASS) 동안 사진 전송                    event group, counting semaphore
- *  Cli              1      콘솔 명령, 버튼, LED                           -
- *  (Timer task)     7      위성 HB 1 s → 지상국, MODE 0.5 s → Nucleo/EPS   software timer (auto-reload)
+ *  Task (번호)       우선순위  하는 일                                         FreeRTOS 기능
+ *  RadioRx  (1)         5      HC-12 수신: BEACON/LOS/ACK/CMD/PING              stream buffer(ISR→task), ACK → binary semaphore
+ *  NucRx    (2)         4      Nucleo 수신: 산불 후보, CAND, 사진 조각, HB        stream buffer, counting semaphore(사진 칸)
+ *  Alert    (4)         4      경보 큐 → 무선 신뢰 전송 (결함 주입 대상)         queue(SendToFront), mutex(무선 transaction)
+ *  Supervisor (9)    3 (SAFE 6) 100 ms: 감시, 모드, watchdog kick                 vTaskDelayUntil, event group, queue Peek, vTaskPrioritySet
+ *  Analysis (7)         3      산불 2차 판단 (CAND 여러 장), 사진 압축            queue, 선점 (계산 중에도 수신·경보 먼저)
+ *  Tc       (8)         3      지상 명령 실행, 결과 기록                         queue, message buffer
+ *  EpsRx    (3)         3      EPS 전력 상태                                     queue Overwrite (mailbox)
+ *  Tm       (10)        2      1초마다 상태 보고(TM)                             vTaskDelayUntil, message buffer
+ *  Downlink (5)         2      패스(EV_PASS) 동안 확정 사진 전송, 이어 보내기    event group, counting semaphore, vTaskSuspend(SAFE)
+ *  Cli      (6)         1      콘솔 명령, 버튼, LED                              -
+ *  (Timer task)         7      위성 HB 1 s, MODE 0.5 s, PL watchdog 처리         software timer, xTimerPendFunctionCallFromISR
  *  ISR: UART Lite x3, PL watchdog 만료 (pl_watchdog.v)
+ *  모든 task 전환은 trace hook → PL hardware trace (pl_trace.v)
  */
 #include <string.h>
 #include "zybo.h"
@@ -20,12 +24,36 @@ photo_slot_t g_photo[PHOTO_SLOTS];
 SemaphoreHandle_t g_photo_free;
 QueueHandle_t g_alert_q, g_power_mbox;
 EventGroupHandle_t g_ev;
+TaskHandle_t g_task[16];
+ana_param_t g_ana = { 1, 3, 12, 1, 300, 1500 };
 
 typedef struct { uint8_t light_hi, batt, tokens, eclipse; } power_t;
+typedef struct { uint8_t cx, cy, pid; uint16_t frame; } fire_cand_t;
+typedef struct { uint8_t cx, cy, max; uint16_t cnt, sum, frame; } cand_t;
+typedef struct { uint8_t cmd, arg, seq; } tc_t;
+
+static QueueHandle_t s_fire_q, s_cand_q, s_tc_q;
+static MessageBufferHandle_t s_tm_mb;
+static SemaphoreHandle_t s_tm_mb_lock;
+static volatile int s_free_int = PHOTO_SLOTS;   /* P3_FEAT_COUNT_SEM 끔: 보호 없는 정수 (비교용) */
 
 /* 산불 위치 A/B/C 기본 좌표 (가상: 강원 / 경북 / 지리산) — 위도·경도 x 10000 */
 static const int32_t s_site_lat[3] = { 377500, 364000, 353000 };
 static const int32_t s_site_lon[3] = { 1289000, 1291000, 1277000 };
+
+void alive(EventBits_t bit, int taskno)
+{
+    xEventGroupSetBits(g_ev, bit);
+    wdt_task_kick(taskno);
+}
+
+void tm_post(const uint8_t *rec, uint8_t len)
+{
+    if (!s_tm_mb) return;
+    if (xSemaphoreTake(s_tm_mb_lock, pdMS_TO_TICKS(20)) != pdTRUE) return;   /* 여러 writer → mutex로 한 명씩 */
+    xMessageBufferSend(s_tm_mb, rec, len, 0);
+    xSemaphoreGive(s_tm_mb_lock);
+}
 
 /* ---------------- 모드 ---------------- */
 void app_set_mode(uint8_t mode, const char *why)
@@ -37,24 +65,103 @@ void app_set_mode(uint8_t mode, const char *why)
     gpio_rgb(5, mode == P3_MODE_SAFE, mode == P3_MODE_NOMINAL, mode == P3_MODE_LOWPWR);
 }
 
+static const UBaseType_t s_prio[16] = { 0, 5, 4, 3, 4, 2, 1, 3, 3, 3, 2 };   /* task 번호별 원래 우선순위 */
+static uint8_t s_sup_raised;
+static const EventBits_t s_alive_bit[16] = {
+    0, EV_ALIVE_RADIO, EV_ALIVE_NUC, EV_ALIVE_EPS, EV_ALIVE_ALERT, EV_ALIVE_DOWN, EV_ALIVE_CLI, EV_ALIVE_ANA, EV_ALIVE_TC
+};
+
+/* task별 watchdog이 만료된 task 중 우선순위가 가장 높은 것 = 원인 (더 낮은 task는 그 task 때문에 못 돈 것) */
+static int find_culprit(void)
+{
+    uint32_t m = wdt_task_expired();
+    int i, best = 0; UBaseType_t bp = 0;
+    for (i = 0; i < 8; i++) {
+        int tn = TN_RADIO + i;
+        if ((m & (1u << i)) && g_task[tn]) {
+            UBaseType_t p = s_prio[tn];
+            if (!best || p > bp) { best = tn; bp = p; }
+        }
+    }
+    if (!best && g_sat.fault_inject) best = TN_ALERT;      /* 채널이 아직 안 올라왔으면 결함 주입 대상 */
+    return best;
+}
+
+/* SAFE에서 스케줄링 바꾸기: 원인 task 정지, 사진 송신 정지, 감시 task 우선순위 올림 */
+static void safe_reschedule(void)
+{
+    if (!(g_sat.features & P3_FEAT_SUSPEND)) return;
+    if (g_sat.fault_reason == P3_FAULT_WDT && !g_sat.fault_detail) {
+        int tn = find_culprit();
+        if (tn) {
+            g_sat.fault_detail = (uint8_t)tn;
+            if (g_task[tn] && g_task[tn] != xTaskGetCurrentTaskHandle() && !(g_sat.suspended & s_alive_bit[tn])) {
+                vTaskSuspend(g_task[tn]);
+                g_sat.suspended |= s_alive_bit[tn];
+                LOGW("SAFE_SUSPEND task %u (stopped task found by PL task watchdog)", tn);
+            }
+        }
+    }
+    g_sat.suspended |= EV_ALIVE_DOWN;                     /* Downlink는 안전한 지점에서 스스로 멈춤 */
+    if (g_task[TN_SUP] && !s_sup_raised) {
+        s_sup_raised = 1;
+        vTaskPrioritySet(g_task[TN_SUP], 6);
+        LOGI("SAFE_PRIORITY Supervisor 3 -> 6");
+    }
+}
+
 void app_enter_safe(uint8_t reason)
 {
     alert_msg_t m;
+    uint8_t rec[3];
     g_sat.fault_reason = reason;
     g_sat.mode = P3_MODE_NOMINAL;          /* set_mode가 로그를 찍도록 */
     app_set_mode(P3_MODE_SAFE, reason == P3_FAULT_WDT ? "PL watchdog" : reason == P3_FAULT_NUC_HB ? "Nucleo heartbeat lost" :
                                reason == P3_FAULT_EPS_HB ? "EPS heartbeat lost" : "ground command");
-    m.type = P3_T_SAT_FAULT; m.len = 2; m.p[0] = reason; m.p[1] = 0;
+    if (g_sat.fault_t0_ms) {
+        LOGI("FAULT_DETECT_MS %lu (fault inject -> SAFE)", (unsigned long)(ms_now() - g_sat.fault_t0_ms));
+        g_sat.fault_t0_ms = 0;
+    }
+    safe_reschedule();
+    rec[0] = TMEV_FAULT; rec[1] = reason; rec[2] = g_sat.fault_detail;
+    tm_post(rec, 3);
+    m.type = P3_T_SAT_FAULT; m.len = 2; m.p[0] = reason; m.p[1] = g_sat.fault_detail; m.t0 = ms_now();
     if (reason != P3_FAULT_WDT)           /* WDT는 ISR이 이미 보냄 (Alert task가 멈춰 있을 수 있음) */
         xQueueSendToFront(g_alert_q, &m, 0);
 }
 
 void app_clear_safe(const char *who)
 {
+    int tn;
+    uint32_t t0 = ms_now();
     g_sat.fault_inject = 0;               /* 결함 주입 해제 → Alert task 루프 탈출 */
     g_sat.fault_reason = 0;
+    g_sat.fault_detail = 0;
+    for (tn = TN_RADIO; tn <= TN_TC; tn++)                /* 멈춘 task 다시 시작 */
+        if ((g_sat.suspended & s_alive_bit[tn]) && g_task[tn]) {              /* 멈추지 않은 task면 vTaskResume은 아무 일 안 함 */
+            vTaskResume(g_task[tn]);
+            LOGI("SAFE_RESUME task %u", tn);
+        }
+    g_sat.suspended = 0;
+    if (g_task[TN_SUP] && s_sup_raised) { vTaskPrioritySet(g_task[TN_SUP], 3); s_sup_raised = 0; }
     wdt_clear();
     app_set_mode(P3_MODE_NOMINAL, who);
+    LOGI("SAFE_CLEARED recover_ms=%lu", (unsigned long)(ms_now() - t0));
+}
+
+void app_set_features(uint8_t f)
+{
+    uint8_t old = g_sat.features;
+    g_sat.features = f & P3_FEAT_ALL;
+    if ((old ^ g_sat.features) & P3_FEAT_COUNT_SEM) {      /* 사진 칸 관리 방식이 바뀌면 칸을 비우고 다시 셈 */
+        int i;
+        for (i = 0; i < PHOTO_SLOTS; i++) g_photo[i].used = 0;
+        while (xSemaphoreTake(g_photo_free, 0) == pdTRUE) { }
+        for (i = 0; i < PHOTO_SLOTS; i++) xSemaphoreGive(g_photo_free);
+        s_free_int = PHOTO_SLOTS;
+    }
+    LOGI("FEATURES 0x%02X alert_front=%d mutex=%d count_sem=%d pl_wdt=%d suspend=%d", g_sat.features,
+         !!(f & P3_FEAT_ALERT_FRONT), !!(f & P3_FEAT_MUTEX), !!(f & P3_FEAT_COUNT_SEM), !!(f & P3_FEAT_PL_WDT), !!(f & P3_FEAT_SUSPEND));
 }
 
 /* 회전판 각도 추정: 한 바퀴 시간 = 지상국이 포토인터럽터로 잰 값(BEACON) → 없으면 BEACON 수신 간격 → 없으면 40초 */
@@ -84,18 +191,70 @@ static void make_alert(uint8_t cx, uint8_t cy, uint8_t photo_id)
     int s = nearest_site(deg);
     int32_t lat = s_site_lat[s] + ((int32_t)12 - cy) * 20;    /* 사진 속 위치로 미세 조정 */
     int32_t lon = s_site_lon[s] + ((int32_t)cx - 16) * 20;
-    m.type = P3_T_ALERT; m.len = 10;
+    m.type = P3_T_ALERT; m.len = 10; m.t0 = ms_now();
     m.p[0] = (uint8_t)('A' + s);
     p3_put_u32(&m.p[1], (uint32_t)lat);
     p3_put_u32(&m.p[5], (uint32_t)lon);
     m.p[9] = photo_id;
-    xQueueSendToFront(g_alert_q, &m, 0);                         /* 산불 경보는 큐 맨 앞 */
-    LOGI("FIRE_ALERT site=%c deg=%u lat=%ld.%04ld lon=%ld.%04ld photo=%u (queued to front)",
-         'A' + s, deg, (long)(lat / 10000), (long)(lat % 10000), (long)(lon / 10000), (long)(lon % 10000), photo_id);
+    if (g_sat.features & P3_FEAT_ALERT_FRONT) xQueueSendToFront(g_alert_q, &m, 0);   /* 산불 경보는 큐 맨 앞 */
+    else xQueueSendToBack(g_alert_q, &m, 0);                                          /* 비교용: 맨 뒤 */
+    LOGI("FIRE_ALERT site=%c deg=%u lat=%ld.%04ld lon=%ld.%04ld photo=%u", 'A' + s, deg,
+         (long)(lat / 10000), (long)(lat % 10000), (long)(lon / 10000), (long)(lon % 10000), photo_id);
     gpio_rgb(6, 1, 0, 0);
 }
 
 void app_fake_fire(void) { make_alert(16, 12, 0); }
+
+/* ---------------- 사진 칸 ---------------- */
+static int slot_take(void)
+{
+    if (g_sat.features & P3_FEAT_COUNT_SEM) return xSemaphoreTake(g_photo_free, 0) == pdTRUE;
+    if (s_free_int <= 0) return 0;
+    s_free_int--;                                          /* 보호 없음 (비교용) */
+    return 1;
+}
+static void slot_free(photo_slot_t *ph)
+{
+    ph->used = 0; ph->complete = 0; ph->confirmed = 0; ph->rejected = 0;
+    if (g_sat.features & P3_FEAT_COUNT_SEM) xSemaphoreGive(g_photo_free);
+    else s_free_int++;
+}
+
+static int photo_slot_for(uint8_t id, int create)
+{
+    int i;
+    for (i = 0; i < PHOTO_SLOTS; i++) if (g_photo[i].used && g_photo[i].id == id) return i;
+    if (!create) return -1;
+    if (!slot_take()) {                                    /* 빈 칸 없음 */
+        LOGW("PHOTO_SLOTS_FULL (%d) photo %u dropped -> E-ZYB-PHOTO", PHOTO_SLOTS, id);
+        return -1;
+    }
+    for (i = 0; i < PHOTO_SLOTS; i++) if (!g_photo[i].used) {
+        memset(&g_photo[i], 0, sizeof(g_photo[i]));
+        g_photo[i].used = 1; g_photo[i].id = id;
+        return i;
+    }
+    if (g_sat.features & P3_FEAT_COUNT_SEM) xSemaphoreGive(g_photo_free); else s_free_int++;
+    return -1;
+}
+
+/* RLE 압축: (개수, 값) 쌍. 원본보다 커지면 압축 안 함 */
+static void photo_pack(photo_slot_t *ph)
+{
+    uint16_t i = 0, o = 0;
+    while (i < P3_PHOTO_BYTES) {
+        uint8_t v = ph->img[i], n = 1;
+        while (i + n < P3_PHOTO_BYTES && ph->img[i + n] == v && n < 255) n++;
+        if (o + 2 > P3_PHOTO_BYTES - 1) { o = 0xFFFF; break; }
+        ph->comp[o++] = n; ph->comp[o++] = v;
+        i = (uint16_t)(i + n);
+    }
+    if (o != 0xFFFF && o < P3_PHOTO_BYTES) { ph->codec = P3_CODEC_RLE; ph->bytes = o; }
+    else { ph->codec = P3_CODEC_RAW; ph->bytes = P3_PHOTO_BYTES; }
+    ph->packed = 1;
+    LOGI("PHOTO_PACK id=%u %s %u -> %u bytes (%u chunks)", ph->id, ph->codec ? "RLE" : "RAW",
+         P3_PHOTO_BYTES, ph->bytes, (unsigned)((ph->bytes + P3_CHUNK_DATA - 1) / P3_CHUNK_DATA));
+}
 
 /* ---------------- 수신 처리 ---------------- */
 void app_handle_radio(const p3_frame_t *f)
@@ -132,18 +291,21 @@ void app_handle_radio(const p3_frame_t *f)
         gpio_rgb(6, 0, 0, 0);
         LOGI("PASS_END (LOS)");
         break;
-    case P3_T_CMD:
+    case P3_T_CMD: {
+        tc_t c;
         link_send_ack(LINK_HC12, f->type, f->seq);
         if (f->len < 1) break;
-        LOGI("GROUND_CMD %u", f->payload[0]);
-        if (f->payload[0] == P3_CMD_SAFE_CLEAR) app_clear_safe("ground SAFE_CLEAR");
-        else if (f->payload[0] == P3_CMD_SAFE_ENTER) app_enter_safe(P3_FAULT_MANUAL);
-        else if (f->payload[0] == P3_CMD_DOWNLINK_REQ) {
-            int i; for (i = 0; i < PHOTO_SLOTS; i++) if (g_photo[i].complete) g_photo[i].used = 1;
-            xEventGroupSetBits(g_ev, EV_PASS);
-            LOGI("DOWNLINK_REQ: resend stored photos now");
+        c.cmd = f->payload[0]; c.arg = f->len > 1 ? f->payload[1] : 0; c.seq = f->seq;
+        LOGI("GROUND_CMD %u arg=%u", c.cmd, c.arg);
+        if (c.cmd == P3_CMD_SAFE_CLEAR) {                  /* 가장 급한 명령: 우선순위 5에서 바로 (TC task가 막혀 있어도) */
+            uint8_t rec[4] = { TMEV_CMD, c.cmd, c.seq, 0 };
+            app_clear_safe("ground SAFE_CLEAR");
+            tm_post(rec, 4);
+        } else if (xQueueSend(s_tc_q, &c, 0) != pdPASS) {
+            LOGW("TC_QUEUE_FULL cmd %u dropped", c.cmd);
         }
         break;
+    }
     case P3_T_PING:
         link_send(LINK_HC12, P3_T_PONG, f->payload, f->len);
         break;
@@ -155,24 +317,6 @@ void app_handle_radio(const p3_frame_t *f)
     }
 }
 
-static int photo_slot_for(uint8_t id, int create)
-{
-    int i;
-    for (i = 0; i < PHOTO_SLOTS; i++) if (g_photo[i].used && g_photo[i].id == id) return i;
-    if (!create) return -1;
-    if (xSemaphoreTake(g_photo_free, 0) != pdTRUE) {          /* 빈 칸 없음 */
-        LOGW("PHOTO_SLOTS_FULL (%d) photo %u dropped -> E-ZYB-PHOTO", PHOTO_SLOTS, id);
-        return -1;
-    }
-    for (i = 0; i < PHOTO_SLOTS; i++) if (!g_photo[i].used) {
-        memset(&g_photo[i], 0, sizeof(g_photo[i]));
-        g_photo[i].used = 1; g_photo[i].id = id;
-        return i;
-    }
-    xSemaphoreGive(g_photo_free);
-    return -1;
-}
-
 void app_handle_nuc(const p3_frame_t *f)
 {
     switch (f->type) {
@@ -181,10 +325,21 @@ void app_handle_nuc(const p3_frame_t *f)
         g_sat.nuc_seen = 1;
         g_sat.nuc_last_hb_ms = ms_now();
         break;
-    case P3_T_FIRE: {
-        uint8_t pid = f->len >= 6 ? f->payload[5] : 0;
-        LOGI("NUC_FIRE x=%u y=%u red=%u frame=%u", f->payload[0], f->payload[1], f->payload[2], p3_get_u16(&f->payload[3]));
-        if (g_sat.mode != P3_MODE_SAFE) make_alert(f->payload[0], f->payload[1], pid);
+    case P3_T_FIRE: {                                      /* Nucleo 1차 판단: 산불 후보 */
+        fire_cand_t fc;
+        fc.cx = f->payload[0]; fc.cy = f->payload[1];
+        fc.frame = p3_get_u16(&f->payload[3]); fc.pid = f->len >= 6 ? f->payload[5] : 0;
+        g_sat.cand_count++;
+        LOGI("NUC_CANDIDATE x=%u y=%u red=%u frame=%u photo=%u", fc.cx, fc.cy, f->payload[2], fc.frame, fc.pid);
+        if (g_sat.mode != P3_MODE_SAFE && xQueueSend(s_fire_q, &fc, 0) != pdPASS) LOGW("ANA_BUSY candidate dropped");
+        break;
+    }
+    case P3_T_CAND: {                                      /* 2차 판단 재료 */
+        cand_t c;
+        if (f->len < 9) break;
+        c.cx = f->payload[0]; c.cy = f->payload[1]; c.cnt = p3_get_u16(&f->payload[2]);
+        c.sum = p3_get_u16(&f->payload[4]); c.max = f->payload[6]; c.frame = p3_get_u16(&f->payload[7]);
+        xQueueSend(s_cand_q, &c, 0);                       /* 가득 차면 버림 (오래된 것은 분석 task가 거름) */
         break;
     }
     case P3_T_PHOTO_INFO:
@@ -198,7 +353,8 @@ void app_handle_nuc(const p3_frame_t *f)
         g_photo[s].got_mask |= (1u << idx);
         if (g_photo[s].got_mask == 0xFFFFFFFFu && !g_photo[s].complete) {
             g_photo[s].complete = 1; g_sat.photos_rx++;
-            LOGI("PHOTO_STORED id=%u slot=%d (waiting for pass)", g_photo[s].id, s);
+            if (g_photo[s].rejected) { LOGD("PHOTO_DROP id=%u (rejected)", g_photo[s].id); slot_free(&g_photo[s]); }
+            else LOGI("PHOTO_STORED id=%u slot=%d %s", g_photo[s].id, s, g_photo[s].confirmed ? "(confirmed)" : "(waiting for 2nd check)");
         }
         break;
     }
@@ -234,7 +390,7 @@ void app_handle_eps(const p3_frame_t *f)
 }
 
 /* ---------------- task ---------------- */
-static void rx_loop(link_id_t id, EventBits_t alive, void (*handler)(const p3_frame_t *))
+static void rx_loop(link_id_t id, EventBits_t alive_bit, int tn, void (*handler)(const p3_frame_t *))
 {
     link_t *l = &g_link[id];
     uint8_t buf[32];
@@ -246,12 +402,12 @@ static void rx_loop(link_id_t id, EventBits_t alive, void (*handler)(const p3_fr
             if (r == 1) { l->rx_frames++; handler(&l->parser.f); }
             else if (r < 0) LOGW("%s_RX_CRC_ERR total=%u (noise, baud, or loose wire) -> E-LINK-CRC", l->name, l->parser.crc_err);
         }
-        xEventGroupSetBits(g_ev, alive);                       /* 살아 있음 */
+        alive(alive_bit, tn);                                  /* 살아 있음 */
     }
 }
-static void radio_rx_task(void *a) { (void)a; rx_loop(LINK_HC12, EV_ALIVE_RADIO, app_handle_radio); }
-static void nuc_rx_task(void *a)   { (void)a; rx_loop(LINK_NUC,  EV_ALIVE_NUC,   app_handle_nuc); }
-static void eps_rx_task(void *a)   { (void)a; rx_loop(LINK_EPS,  EV_ALIVE_EPS,   app_handle_eps); }
+static void radio_rx_task(void *a) { (void)a; rx_loop(LINK_HC12, EV_ALIVE_RADIO, TN_RADIO, app_handle_radio); }
+static void nuc_rx_task(void *a)   { (void)a; rx_loop(LINK_NUC,  EV_ALIVE_NUC,   TN_NUC,   app_handle_nuc); }
+static void eps_rx_task(void *a)   { (void)a; rx_loop(LINK_EPS,  EV_ALIVE_EPS,   TN_EPS,   app_handle_eps); }
 
 static void alert_task(void *a)
 {
@@ -259,13 +415,145 @@ static void alert_task(void *a)
     (void)a;
     for (;;) {
         if (xQueueReceive(g_alert_q, &m, pdMS_TO_TICKS(50)) == pdPASS) {
-            if (radio_send_reliable(m.type, m.p, m.len, 1)) { g_sat.alerts_sent++; LOGI("ALERT_DELIVERED %s", p3_type_name(m.type)); }
-            else g_sat.alerts_failed++;
+            if (radio_send_reliable(m.type, m.p, m.len, 1)) {
+                uint32_t lat = ms_now() - m.t0;
+                if (lat > g_sat.alert_max_ms) g_sat.alert_max_ms = lat;
+                g_sat.alerts_sent++;
+                LOGI("ALERT_DELIVERED %s latency=%lums (max %lums)", p3_type_name(m.type), (unsigned long)lat, (unsigned long)g_sat.alert_max_ms);
+            } else g_sat.alerts_failed++;
             gpio_rgb(6, 0, 0, 0);
         }
-        /* ----- 결함 주입: 일부러 무한 루프 (BTN0 / 'fault' 명령) ----- */
-        while (g_sat.fault_inject) { }      /* 이 task(우선순위 4)가 CPU를 붙잡음 → Supervisor(3)가 kick 못 함 */
-        xEventGroupSetBits(g_ev, EV_ALIVE_ALERT);
+        /* ----- 결함 주입: 일부러 무한 루프 (BTN0 / 'fault' / 지상 명령) ----- */
+        while (g_sat.fault_inject) { }      /* 이 task(우선순위 4)가 CPU를 붙잡음 → Supervisor(3) 등이 못 돔 */
+        alive(EV_ALIVE_ALERT, TN_ALERT);
+    }
+}
+
+/* 산불 2차 판단: 후보가 오면 window 동안 CAND를 모아 밝기 흔들림·영역 크기로 확정/기각 */
+static void analysis_task(void *a)
+{
+    (void)a;
+    for (;;) {
+        fire_cand_t fc;
+        cand_t c;
+        uint32_t t_end, area_sum = 0;
+        int n = 0, ok, s;
+        uint8_t mx_hi = 0, mx_lo = 255;
+        uint16_t mean, mean_hi = 0, mean_lo = 0xFFFF, flick = 0, area = 0;
+        uint8_t rec[4];
+
+        alive(EV_ALIVE_ANA, TN_ANA);
+        if (xQueueReceive(s_fire_q, &fc, pdMS_TO_TICKS(50)) != pdPASS) continue;
+
+        if (g_ana.enabled) {
+            t_end = ms_now() + g_ana.window_ms;
+            while ((int32_t)(t_end - ms_now()) > 0 && n < 8) {
+                alive(EV_ALIVE_ANA, TN_ANA);
+                if (xQueueReceive(s_cand_q, &c, pdMS_TO_TICKS(50)) != pdPASS) continue;
+                if ((int16_t)(c.frame - fc.frame) < 0) continue;     /* 이 후보보다 오래된 CAND */
+                n++;
+                area_sum += c.cnt;
+                if (c.max > mx_hi) mx_hi = c.max;
+                if (c.max < mx_lo) mx_lo = c.max;
+                mean = c.cnt ? (uint16_t)((uint32_t)c.sum * 16u / c.cnt) : 0;   /* 빨간 샘플 평균 밝기 */
+                if (mean > mean_hi) mean_hi = mean;
+                if (mean < mean_lo) mean_lo = mean;
+            }
+            area = n ? (uint16_t)(area_sum / (uint32_t)n) : 0;
+            flick = n ? (uint16_t)((mx_hi - mx_lo) > (mean_hi - mean_lo) ? (mx_hi - mx_lo) : (mean_hi - mean_lo)) : 0;
+            ok = n >= g_ana.min_frames && flick >= g_ana.flick_min && area >= g_ana.area_min && area <= g_ana.area_max;
+            LOGI("ANA frames=%d flicker=%u area=%u -> %s (need frames>=%u flicker>=%u area %u..%u)", n, flick, area,
+                 ok ? "CONFIRM" : "REJECT", g_ana.min_frames, g_ana.flick_min, g_ana.area_min, g_ana.area_max);
+        } else {
+            ok = 1;
+        }
+
+        s = photo_slot_for(fc.pid, 0);
+        rec[0] = TMEV_FIRE; rec[1] = (uint8_t)ok; rec[2] = (uint8_t)n; rec[3] = (uint8_t)(flick > 255 ? 255 : flick);
+        tm_post(rec, 4);
+        if (ok) {
+            g_sat.fire_count++;
+            if (g_sat.mode != P3_MODE_SAFE) make_alert(fc.cx, fc.cy, fc.pid);
+            if (s >= 0) {
+                g_photo[s].confirmed = 1;
+                if (g_photo[s].complete && !g_photo[s].packed) photo_pack(&g_photo[s]);   /* 무거운 일: 여기서 압축 */
+            }
+        } else {
+            g_sat.reject_count++;
+            LOGI("FIRE_REJECTED x=%u y=%u photo=%u (no flicker / wrong size = reflection or red object)", fc.cx, fc.cy, fc.pid);
+            if (s >= 0) {
+                if (g_photo[s].complete) slot_free(&g_photo[s]);
+                else g_photo[s].rejected = 1;                  /* 조각이 다 오면 NucRx가 버림 */
+            }
+        }
+    }
+}
+
+/* 지상 명령 실행 (SAFE_CLEAR는 RadioRx가 바로 처리) */
+static void tc_task(void *a)
+{
+    (void)a;
+    for (;;) {
+        tc_t c;
+        uint8_t res = 0, rec[4];
+        alive(EV_ALIVE_TC, TN_TC);
+        if (xQueueReceive(s_tc_q, &c, pdMS_TO_TICKS(50)) != pdPASS) continue;
+        switch (c.cmd) {
+        case P3_CMD_SAFE_ENTER: app_enter_safe(P3_FAULT_MANUAL); break;
+        case P3_CMD_DOWNLINK_REQ:
+            if (g_sat.mode == P3_MODE_SAFE) { res = 2; break; }
+            { int i; for (i = 0; i < PHOTO_SLOTS; i++) if (g_photo[i].complete && g_photo[i].confirmed) { g_photo[i].used = 1; g_photo[i].next_chunk = 0; } }
+            xEventGroupSetBits(g_ev, EV_PASS);
+            LOGI("DOWNLINK_REQ: resend stored photos now");
+            break;
+        case P3_CMD_FAULT_INJECT:
+            LOGW("FAULT_INJECT (ground) Alert task will loop forever");
+            g_sat.fault_t0_ms = ms_now();
+            g_sat.fault_inject = 1;
+            break;
+        case P3_CMD_FEATURE_SET: app_set_features(c.arg); break;
+        default: res = 1; LOGW("TC_UNKNOWN cmd %u", c.cmd); break;
+        }
+        rec[0] = TMEV_CMD; rec[1] = c.cmd; rec[2] = c.seq; rec[3] = res;
+        tm_post(rec, 4);
+    }
+}
+
+/* 1초마다 상태 보고 (무선 TM만으로 위성 상태를 보게) */
+static void tm_task(void *a)
+{
+    TickType_t last = xTaskGetTickCount();
+    (void)a;
+    for (;;) {
+        uint8_t rec[8], p[P3_TM_LEN], next = 0;
+        size_t n;
+        int i, used = 0;
+        vTaskDelayUntil(&last, pdMS_TO_TICKS(1000));
+        while ((n = xMessageBufferReceive(s_tm_mb, rec, sizeof(rec), 0)) > 0) {    /* 지난 1초 동안의 사건 */
+            if (rec[0] == TMEV_CMD && n >= 4) { g_sat.last_cmd = rec[1]; g_sat.last_cmd_seq = rec[2]; g_sat.last_cmd_res = rec[3]; }
+            else if (rec[0] == TMEV_FIRE && n >= 4) LOGD("TM_EV fire %s frames=%u flicker=%u", rec[1] ? "confirm" : "reject", rec[2], rec[3]);
+            else if (rec[0] == TMEV_FAULT && n >= 3) LOGD("TM_EV fault reason=%u detail=%u", rec[1], rec[2]);
+        }
+        for (i = 0; i < PHOTO_SLOTS; i++) if (g_photo[i].used) { used++; if (g_photo[i].next_chunk) next = g_photo[i].next_chunk; }
+        memset(p, 0, sizeof(p));
+        p[P3_TM_MODE] = g_sat.mode;
+        p[P3_TM_BATT] = g_sat.power_batt;
+        p[P3_TM_FLAGS] = (uint8_t)((g_sat.power_eclipse ? 1 : 0) | (g_sat.in_pass ? 2 : 0) | (g_sat.nuc_seen ? 4 : 0) | (g_sat.eps_seen ? 8 : 0));
+        p[P3_TM_SLOTS] = (uint8_t)used;
+        p[P3_TM_FAULT] = g_sat.fault_reason;
+        p[P3_TM_FAULT_DETAIL] = g_sat.fault_detail;
+        p[P3_TM_LAST_CMD] = g_sat.last_cmd;
+        p[P3_TM_LAST_CMD_SEQ] = g_sat.last_cmd_seq;
+        p[P3_TM_LAST_CMD_RES] = g_sat.last_cmd_res;
+        p[P3_TM_FIRE_COUNT] = (uint8_t)g_sat.fire_count;
+        p3_put_u16(&p[P3_TM_RETRY], (uint16_t)g_sat.radio_retry);
+        p3_put_u16(&p[P3_TM_CRC_ERR], g_link[LINK_HC12].parser.crc_err);
+        p3_put_u16(&p[P3_TM_UPTIME], (uint16_t)(ms_now() / 1000));
+        p3_put_u16(&p[P3_TM_ORBIT], app_orbit_deg());
+        p3_put_u16(&p[P3_TM_ALERT_MAX], (uint16_t)(g_sat.alert_max_ms > 65535 ? 65535 : g_sat.alert_max_ms));
+        p[P3_TM_FEATURES] = g_sat.features;
+        p[P3_TM_PHOTO_NEXT] = next;
+        radio_send_plain(P3_T_TM, p, P3_TM_LEN);
     }
 }
 
@@ -276,13 +564,18 @@ static void supervisor_task(void *a)
     uint32_t warn_nuc = 0, warn_eps = 0;
     (void)a;
     for (;;) {
-        EventBits_t b;
+        EventBits_t b, need;
         vTaskDelayUntil(&last, pdMS_TO_TICKS(100));
 
-        /* 1) 모든 task가 지난 주기 동안 한 번 이상 돌았나? → 그때만 PL watchdog kick */
-        b = xEventGroupWaitBits(g_ev, EV_ALIVE_ALL, pdTRUE, pdTRUE, pdMS_TO_TICKS(150));
-        if ((b & EV_ALIVE_ALL) == EV_ALIVE_ALL) wdt_kick();
-        else LOGD("WDT_NO_KICK missing alive bits 0x%02lX", (unsigned long)((~b) & EV_ALIVE_ALL));
+        /* 1) 모든 task(SAFE에서 멈춘 task 빼고)가 지난 주기 동안 한 번 이상 돌았나? → 그때만 PL watchdog kick */
+        need = EV_ALIVE_ALL & ~g_sat.suspended;
+        if (!need) { xEventGroupClearBits(g_ev, EV_ALIVE_ALL); b = 0; wdt_kick(); }      /* 시험 중: 감시 대상 없음 */
+        else b = xEventGroupWaitBits(g_ev, need, pdTRUE, pdTRUE, pdMS_TO_TICKS(150));
+        if (need && (b & need) == need) wdt_kick();
+        else LOGD("WDT_NO_KICK missing alive bits 0x%03lX", (unsigned long)((~b) & need));
+
+        /* SAFE 중 원인 task를 아직 못 찾았으면 다시 (task별 watchdog 채널이 늦게 올라온 경우) */
+        if (g_sat.mode == P3_MODE_SAFE && g_sat.fault_reason == P3_FAULT_WDT && !g_sat.fault_detail) safe_reschedule();
 
         /* 2) heartbeat 감시 (한 번 연결된 보드만) */
         if (g_sat.nuc_seen && ms_now() - g_sat.nuc_last_hb_ms > P3_HB_PERIOD_MS * P3_HB_MISS_LIMIT + 50) {
@@ -314,27 +607,39 @@ static void downlink_task(void *a)
     for (;;) {
         int i, sent = 0;
         EventBits_t b = xEventGroupWaitBits(g_ev, EV_PASS, pdFALSE, pdTRUE, pdMS_TO_TICKS(50));
-        xEventGroupSetBits(g_ev, EV_ALIVE_DOWN);
+        alive(EV_ALIVE_DOWN, TN_DOWN);
+        if (g_sat.mode == P3_MODE_SAFE && (g_sat.features & P3_FEAT_SUSPEND)) {
+            LOGI("DOWNLINK_SUSPENDED (SAFE)");
+            vTaskSuspend(NULL);                                /* 무선 잠금을 안 잡은 안전한 지점에서 멈춤 → 해제 때 resume */
+            continue;
+        }
         if (!(b & EV_PASS) || g_sat.mode == P3_MODE_SAFE) continue;
         for (i = 0; i < PHOTO_SLOTS && !sent; i++) {
             photo_slot_t *ph = &g_photo[i];
-            uint8_t c, p[P3_MAX_PAYLOAD];
-            if (!ph->used || !ph->complete) continue;
-            LOGI("DOWNLINK_START photo=%u", ph->id);
-            p[0] = ph->id; p[1] = P3_PHOTO_W; p[2] = P3_PHOTO_H; p[3] = P3_PHOTO_CHUNKS;
-            link_send(LINK_HC12, P3_T_PHOTO_INFO, p, 4);
-            for (c = 0; c < P3_PHOTO_CHUNKS; c++) {
-                if (!(xEventGroupGetBits(g_ev) & EV_PASS)) { LOGW("DOWNLINK_PAUSED LOS at chunk %u (continue next pass)", c); break; }
+            uint8_t c, chunks, p[P3_MAX_PAYLOAD];
+            const uint8_t *src;
+            if (!ph->used || !ph->complete || !ph->confirmed) continue;
+            if (!ph->packed) photo_pack(ph);
+            src = ph->codec == P3_CODEC_RLE ? ph->comp : ph->img;
+            chunks = (uint8_t)((ph->bytes + P3_CHUNK_DATA - 1) / P3_CHUNK_DATA);
+            LOGI("DOWNLINK_START photo=%u from chunk %u/%u", ph->id, ph->next_chunk, chunks);
+            p[0] = ph->id; p[1] = P3_PHOTO_W; p[2] = P3_PHOTO_H; p[3] = chunks; p[4] = ph->codec; p3_put_u16(&p[5], ph->bytes);
+            radio_send_plain(P3_T_PHOTO_INFO, p, 7);
+            for (c = ph->next_chunk; c < chunks; c++) {
+                uint16_t off = (uint16_t)c * P3_CHUNK_DATA, n = ph->bytes - off;
+                if (n > P3_CHUNK_DATA) n = P3_CHUNK_DATA;
+                if (!(xEventGroupGetBits(g_ev) & EV_PASS)) { LOGW("DOWNLINK_PAUSED LOS at chunk %u (resume from here next pass)", c); break; }
                 p[0] = ph->id; p[1] = c;
-                memcpy(&p[2], &ph->img[c * P3_CHUNK_DATA], P3_CHUNK_DATA);
-                if (!radio_send_reliable(P3_T_PHOTO_CHUNK, p, 2 + P3_CHUNK_DATA, 0)) break;
-                xEventGroupSetBits(g_ev, EV_ALIVE_DOWN);
+                memcpy(&p[2], &src[off], n);
+                if (!radio_send_reliable(P3_T_PHOTO_CHUNK, p, (uint8_t)(2 + n), 0)) break;
+                alive(EV_ALIVE_DOWN, TN_DOWN);
             }
-            if (c == P3_PHOTO_CHUNKS) {
+            ph->next_chunk = c;                                /* 이어 보내기 */
+            if (c == chunks) {
                 LOGI("DOWNLINK_DONE photo=%u", ph->id);
                 g_sat.photos_down++;
-                ph->used = 0; ph->complete = 0;
-                xSemaphoreGive(g_photo_free);                     /* 칸 반납 */
+                ph->next_chunk = 0;
+                slot_free(ph);                                 /* 칸 반납 */
             }
             sent = 1;
         }
@@ -359,27 +664,50 @@ static void mode_cb(TimerHandle_t t)
     link_send(LINK_EPS, P3_T_MODE, &m, 1);
 }
 
+static void mk(TaskFunction_t fn, const char *name, uint16_t stack, UBaseType_t prio, int tn)
+{
+    TaskHandle_t h = NULL;
+    xTaskCreate(fn, name, stack, NULL, prio, &h);
+    configASSERT(h);
+#if (configUSE_TRACE_FACILITY == 1)
+    vTaskSetTaskNumber(h, (UBaseType_t)tn);                  /* trace hook이 PL에 쓰는 번호 */
+#endif
+    g_task[tn] = h;
+}
+
 void app_start(void)
 {
     g_sat.mode = P3_MODE_BOOT;
+    g_sat.features = P3_FEAT_ALL;
     g_sat.site_deg[0] = 60; g_sat.site_deg[1] = 180; g_sat.site_deg[2] = 300;
     g_alert_q    = xQueueCreate(8, sizeof(alert_msg_t));
     g_power_mbox = xQueueCreate(1, sizeof(power_t));
     g_ev         = xEventGroupCreate();
     g_photo_free = xSemaphoreCreateCounting(PHOTO_SLOTS, PHOTO_SLOTS);
-    configASSERT(g_alert_q && g_power_mbox && g_ev && g_photo_free);
+    s_fire_q     = xQueueCreate(4, sizeof(fire_cand_t));
+    s_cand_q     = xQueueCreate(16, sizeof(cand_t));
+    s_tc_q       = xQueueCreate(8, sizeof(tc_t));
+    s_tm_mb      = xMessageBufferCreate(128);
+    s_tm_mb_lock = xSemaphoreCreateMutex();
+    configASSERT(g_alert_q && g_power_mbox && g_ev && g_photo_free && s_fire_q && s_cand_q && s_tc_q && s_tm_mb && s_tm_mb_lock);
 
+    radio_init();
     link_hw_init();
     wdt_irq_init();
+    trace_clear();
 
-    xTaskCreate(radio_rx_task,   "RadioRx",    1024, NULL, 5, NULL);
-    xTaskCreate(nuc_rx_task,     "NucRx",      1024, NULL, 4, NULL);
-    xTaskCreate(alert_task,      "Alert",      1024, NULL, 4, NULL);
-    xTaskCreate(supervisor_task, "Supervisor", 1024, NULL, 3, NULL);
-    xTaskCreate(eps_rx_task,     "EpsRx",      1024, NULL, 3, NULL);
-    xTaskCreate(downlink_task,   "Downlink",   1024, NULL, 2, NULL);
-    xTaskCreate(cli_task,        "Cli",        1536, NULL, 1, NULL);
+    mk(radio_rx_task,   "RadioRx",    1024, 5, TN_RADIO);
+    mk(nuc_rx_task,     "NucRx",      1024, 4, TN_NUC);
+    mk(alert_task,      "Alert",      1024, 4, TN_ALERT);
+    mk(supervisor_task, "Supervisor", 1024, 3, TN_SUP);
+    mk(analysis_task,   "Analysis",   1536, 3, TN_ANA);
+    mk(tc_task,         "Tc",         1024, 3, TN_TC);
+    mk(eps_rx_task,     "EpsRx",      1024, 3, TN_EPS);
+    mk(tm_task,         "Tm",         1024, 2, TN_TM);
+    mk(downlink_task,   "Downlink",   1024, 2, TN_DOWN);
+    mk(cli_task,        "Cli",        1536, 1, TN_CLI);
+
     xTimerStart(xTimerCreate("satHB", pdMS_TO_TICKS(1000), pdTRUE, NULL, sat_hb_cb), 0);
     xTimerStart(xTimerCreate("mode",  pdMS_TO_TICKS(500),  pdTRUE, NULL, mode_cb), 0);
-    LOGI("APP_START 7 tasks + 2 timers, PL watchdog armed (0.5 s)");
+    LOGI("APP_START 10 tasks + 2 timers, PL watchdog armed (0.5 s), features 0x%02X", g_sat.features);
 }
