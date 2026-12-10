@@ -11,6 +11,9 @@
  *  PassTask       2      포토인터럽터 → BEACON/LOS, 버튼 → CMD     binary semaphore FromISR, ACK 기다리며 재전송
  *  (Timer)        3      부저·LED 끄기, 위성 신호 끊김 감시        software timer
  *  RAM이 2 KB라 task는 2개 + timer로 최소화, 사진은 저장하지 않고 받는 즉시 PC로 출력.
+ *
+ *  한 바퀴 시간: 포토인터럽터 인터럽트 시각(ISR의 millis)으로 한 바퀴(패스 시작 간격)와 패스 길이를 계산해
+ *  BEACON payload [lap_ms(4), pass_ms(2)]에 실어 보냄. 패스가 끝날 때 PC에 "LAP period=… pass=… avg=… n=…" 출력.
  */
 #include <Arduino_FreeRTOS.h>
 #include <semphr.h>
@@ -39,6 +42,10 @@ static uint8_t passBlockedLevel = HIGH;      /* 포토인터럽터가 가려졌�
 static uint8_t inPass, satMode = 0xFF, lastFault;
 static uint16_t rxFrames, crcErr, acksOk, acksFail;
 static uint32_t lastSatHb;
+/* 한 바퀴 시간: 포토인터럽터 인터럽트 시각으로 계산 (무선 재전송 지연과 무관) */
+static volatile uint32_t edgeMs;            /* ISR: 마지막으로 신호가 바뀐 시각 */
+static uint32_t passStartMs, lapMs, lapSum; /* lapMs = 이번 패스 시작 - 지난 패스 시작 */
+static uint16_t passMs, lapCount;           /* passMs = 지난 패스 길이 */
 
 /* ---------------- 로그 ---------------- */
 static void logBegin(const __FlashStringHelper *lv)
@@ -169,7 +176,7 @@ static void RadioTask(void *)
 }
 
 /* ---------------- 포토인터럽터 / 버튼 / 콘솔 ---------------- */
-static void passIsr() { BaseType_t w = pdFALSE; xSemaphoreGiveFromISR(passSem, &w); if (w) taskYIELD(); }
+static void passIsr() { BaseType_t w = pdFALSE; edgeMs = millis(); xSemaphoreGiveFromISR(passSem, &w); if (w) taskYIELD(); }
 
 static void sendCmd(uint8_t code, const __FlashStringHelper *name)
 {
@@ -178,13 +185,29 @@ static void sendCmd(uint8_t code, const __FlashStringHelper *name)
   if (radioReliable(P3_T_CMD, p, 1)) logLine(F("INF"), F("CMD_ACKED"));
 }
 
-static void passEdge(bool blocked)
+static void passEdge(bool blocked, uint32_t t)
 {
   if (blocked == inPass) return;
   inPass = blocked;
   rgb(0, inPass, inPass);
-  logLine(F("INF"), inPass ? F("PASS_START photointerrupter blocked -> BEACON") : F("PASS_END -> LOS"));
-  radioReliable(inPass ? P3_T_BEACON : P3_T_LOS, NULL, 0);
+  if (inPass) {
+    if (passStartMs && t - passStartMs > 3000) {             /* 두 번째 패스부터 한 바퀴 시간 */
+      lapMs = t - passStartMs;
+      if (lapCount < 1000) { lapSum += lapMs; lapCount++; }
+    }
+    passStartMs = t;
+    uint8_t p[6];
+    p3_put_u32(p, lapMs);                                    /* 0 = 아직 모름 */
+    p3_put_u16(&p[4], passMs);
+    logLine(F("INF"), F("PASS_START photointerrupter blocked -> BEACON"));
+    radioReliable(P3_T_BEACON, p, 6);
+  } else {
+    if (passStartMs) passMs = (uint16_t)min(t - passStartMs, 65535UL);
+    logBegin(F("INF")); Serial.print(F("LAP period=")); Serial.print(lapMs); Serial.print(F(" pass=")); Serial.print(passMs);
+    Serial.print(F(" avg=")); Serial.print(lapCount ? lapSum / lapCount : 0); Serial.print(F(" n=")); Serial.print(lapCount); logEnd();
+    logLine(F("INF"), F("PASS_END -> LOS"));
+    radioReliable(P3_T_LOS, NULL, 0);
+  }
 }
 
 static char line[20];
@@ -198,16 +221,18 @@ static void console()
     line[lineLen] = 0; lineLen = 0;
     if (!strcmp(line, "help")) {
       xSemaphoreTake(logMutex, portMAX_DELAY);
-      Serial.println(F("help status beacon los clear safe down ping at pol | buttons: D4 clear, D6 safe, A0 photo again"));
+      Serial.println(F("help status beacon los lapreset clear safe down ping at pol | buttons: D4 clear, D6 safe, A0 photo again"));
       xSemaphoreGive(logMutex);
     } else if (!strcmp(line, "status")) {
       logBegin(F("INF")); Serial.print(F("STATUS pass=")); Serial.print(inPass); Serial.print(F(" photo_pin=")); Serial.print(digitalRead(PIN_PASS));
       Serial.print(F(" blocked_level=")); Serial.print(passBlockedLevel); Serial.print(F(" sat_mode=")); Serial.print(satMode == 0xFF ? "?" : p3_mode_name(satMode));
       Serial.print(F(" rx=")); Serial.print(rxFrames); Serial.print(F(" crc_err=")); Serial.print(crcErr);
       Serial.print(F(" ack_ok=")); Serial.print(acksOk); Serial.print(F(" ack_fail=")); Serial.print(acksFail);
+      Serial.print(F(" lap=")); Serial.print(lapMs); Serial.print(F(" pass=")); Serial.print(passMs);
       Serial.print(F(" stack_free=")); Serial.print(uxTaskGetStackHighWaterMark(NULL)); logEnd();
-    } else if (!strcmp(line, "beacon")) passEdge(true);
-    else if (!strcmp(line, "los")) passEdge(false);
+    } else if (!strcmp(line, "beacon")) passEdge(true, millis());
+    else if (!strcmp(line, "los")) passEdge(false, millis());
+    else if (!strcmp(line, "lapreset")) { lapMs = lapSum = passStartMs = 0; passMs = lapCount = 0; logLine(F("INF"), F("LAP statistics reset")); }
     else if (!strcmp(line, "clear")) sendCmd(P3_CMD_SAFE_CLEAR, F("SAFE_CLEAR"));
     else if (!strcmp(line, "safe")) sendCmd(P3_CMD_SAFE_ENTER, F("SAFE_ENTER"));
     else if (!strcmp(line, "down")) sendCmd(P3_CMD_DOWNLINK_REQ, F("DOWNLINK_REQ"));
@@ -234,7 +259,7 @@ static void PassTask(void *)
   for (;;) {
     xSemaphoreTake(passSem, pdMS_TO_TICKS(30));         /* 포토인터럽터 인터럽트 또는 30 ms */
     vTaskDelay(pdMS_TO_TICKS(5));                       /* 떨림 제거 */
-    passEdge(digitalRead(PIN_PASS) == passBlockedLevel);
+    { uint32_t t; noInterrupts(); t = edgeMs; interrupts(); passEdge(digitalRead(PIN_PASS) == passBlockedLevel, t ? t : millis()); }
 
     uint8_t b = (digitalRead(PIN_BTN1) ? 1 : 0) | (digitalRead(PIN_BTN2) ? 2 : 0) | (digitalRead(PIN_BTN3) ? 4 : 0);
     uint8_t pressed = prevBtn & ~b;                     /* HIGH → LOW */
@@ -260,7 +285,7 @@ void setup()
 
   Serial.println();
   Serial.println(F("=========================================="));
-  Serial.println(F(" P3 GROUND STATION (Uno, FreeRTOS) fw 1.0.0"));
+  Serial.println(F(" P3 GROUND STATION (Uno, FreeRTOS) fw 1.1.0-dev"));
   Serial.println(F(" HC-12 D8/D9 9600 | photointerrupter D2 | type help"));
   Serial.println(F("=========================================="));
 

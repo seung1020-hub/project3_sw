@@ -57,7 +57,7 @@ void app_clear_safe(const char *who)
     app_set_mode(P3_MODE_NOMINAL, who);
 }
 
-/* 회전판 각도 추정: 지상국 BEACON 간격 = 한 바퀴 시간 */
+/* 회전판 각도 추정: 한 바퀴 시간 = 지상국이 포토인터럽터로 잰 값(BEACON) → 없으면 BEACON 수신 간격 → 없으면 40초 */
 uint16_t app_orbit_deg(void)
 {
     uint32_t T = g_sat.last_pass_period_ms ? g_sat.last_pass_period_ms : 40000;
@@ -106,13 +106,23 @@ void app_handle_radio(const p3_frame_t *f)
         break;
     case P3_T_BEACON: {
         uint32_t now = ms_now();
+        uint32_t lap = (f->len >= 6) ? p3_get_u32(&f->payload[0]) : 0;
         link_send_ack(LINK_HC12, f->type, f->seq);
-        if (g_sat.pass_start_ms && now - g_sat.pass_start_ms > 3000) g_sat.last_pass_period_ms = now - g_sat.pass_start_ms;
+        if (g_sat.in_pass && now - g_sat.pass_start_ms < 3000) break;   /* 재전송된 같은 BEACON */
+        if (lap > 3000) {                                              /* 지상국 값 (재전송 지연 없음) */
+            g_sat.last_pass_period_ms = lap;
+            g_sat.pass_len_ms = p3_get_u16(&f->payload[4]);
+            g_sat.lap_from_ground = 1;
+        } else if (g_sat.pass_start_ms && now - g_sat.pass_start_ms > 3000) {
+            g_sat.last_pass_period_ms = now - g_sat.pass_start_ms;     /* 지상국 값이 없을 때: 수신 간격 */
+            g_sat.lap_from_ground = 0;
+        }
         g_sat.pass_start_ms = now;
         g_sat.in_pass = 1;
         xEventGroupSetBits(g_ev, EV_PASS);
         gpio_rgb(6, 0, 1, 1);
-        LOGI("PASS_START (BEACON) period=%lums", (unsigned long)g_sat.last_pass_period_ms);
+        LOGI("PASS_START (BEACON) period=%lums pass=%ums src=%s", (unsigned long)g_sat.last_pass_period_ms,
+             (unsigned)g_sat.pass_len_ms, g_sat.lap_from_ground ? "ground" : (g_sat.last_pass_period_ms ? "rx_interval" : "default40s"));
         break;
     }
     case P3_T_LOS:

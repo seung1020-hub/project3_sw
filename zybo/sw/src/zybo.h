@@ -96,6 +96,8 @@ typedef struct {
     volatile uint8_t fault_inject;   /* 1 = AlertTask 무한 루프 (결함 주입) */
     uint8_t  in_pass;
     uint32_t pass_start_ms, last_pass_period_ms;
+    uint16_t pass_len_ms;          /* 지상국이 잰 지난 패스 길이 (BEACON) */
+    uint8_t  lap_from_ground;      /* 1 = 한 바퀴 시간을 지상국 BEACON 값으로 받음 */
     uint32_t nuc_last_hb_ms, eps_last_hb_ms;
     uint8_t  nuc_seen, eps_seen;
     uint32_t alerts_sent, alerts_failed, photos_rx, photos_down;

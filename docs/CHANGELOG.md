@@ -27,7 +27,7 @@
 | Zybo PL | watchdog 1채널 | **task별 watchdog**(멈춘 task 기록), **hardware trace**(task 전환 시각 기록, trace hook) | 어느 task가 멈췄는지, CPU 부담 없는 측정 |
 | Zybo | 패스가 끊기면 다음 패스에서 사진 처음부터 | 중단된 조각부터 **이어 보내기** | 짧은 패스에서도 끝까지 받기 |
 | Zybo | BEACON 수신 간격으로 한 바퀴 시간 추정 | BEACON에 실려 온 한 바퀴 시간으로 경도 계산 (첫 바퀴는 40초) | 무선 재전송 지연 오차 제거 |
-| 지상국 Uno | 포토인터럽터로 패스 시작·끝만 감지 | 한 바퀴 시간·패스 길이를 ms로 계산, BEACON에 4바이트로 실어 보냄, PC에 `LAP period=… pass=…` 출력. TM 수신·TC 송신 | 회전판 속도가 달라도 정확한 값 사용 |
+| 지상국 Uno | 포토인터럽터로 패스 시작·끝만 감지 | 한 바퀴 시간·패스 길이를 ms로 계산, BEACON에 6바이트(한 바퀴 ms 4 B, 패스 ms 2 B)로 실어 보냄, PC에 `LAP period=… pass=…` 출력. TM 수신·TC 송신 | 회전판 속도가 달라도 정확한 값 사용 |
 | Nucleo | 촬영이 멈춰도 tick 동작 | SAFE·LOWPWR에서 **tickless idle** | 절전 |
 | Nucleo | 산불 상태 비트 2개를 event group으로 | 지역 변수 | 한 task만 쓰므로 불필요한 객체 제거 |
 | 무대 Uno | 태양 LED 제어 없음 (일식은 EPS 조도센서가 방향으로 판단) | **SunTask**: 포토인터럽터 신호 기준으로 일식 구간에 태양 LED 끔 (binary semaphore FromISR + vTaskDelayUntil) | 궤도 일식 구간과 맞추기 |
