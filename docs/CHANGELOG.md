@@ -14,8 +14,8 @@
 
 ## v1.1 성능 확인 + 기능 변경 (브랜치 `v1.1`, 보드 확인 전)
 
-코드 작성 완료. 확인한 것: Uno 3대·Nucleo 컴파일, PC 툴 실행(GUI `--demo`, 사진 조립), Zybo 문법 검사(가짜 헤더).
-아직: Zybo·PL 실제 빌드(Vivado/Vitis), PL Verilog 시뮬레이션(`tb_pl_watchdog.v`), 실제 보드 동작.
+코드 작성 완료. 확인한 것: Uno 3대·Nucleo 컴파일, PC 툴 실행(GUI `--demo`, 사진 조립), Zybo 문법 검사(가짜 헤더), PL 시뮬레이션 통과(Icarus Verilog, `tb_pl_watchdog.v`: task별 watchdog·hardware trace).
+아직: Zybo·PL 실제 빌드(Vivado/Vitis), 실제 보드 동작.
 보드에서 확인되면 main에 합치고 태그 `v1.1`을 붙입니다.
 
 기능 변경 (최종 시스템에도 그대로 들어감)
