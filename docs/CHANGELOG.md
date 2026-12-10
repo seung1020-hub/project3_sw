@@ -26,6 +26,20 @@
 
 그 밖의 v1.x 작업: EPS 조도값 한 바퀴 기록, HC-12 성능 측정, Nucleo Polled loop 기준 측정, 보조배터리 전원·SD 부팅 시험
 
-### v2.0 최종 시스템
+### v2.0 최종 시스템 (중간발표 피드백 반영)
 
-SAFE 기능(vTaskSuspend, vTaskPrioritySet), TM/TC task, Zybo 산불 2차 판단·사진 압축, PL task별 watchdog·hardware trace, 무대 Uno 태양 LED(SunTask), Nucleo tickless idle, 사진 이어 보내기, 지상국 GUI, FreeRTOS 적용 효과 측정
+| 보드 | 변경 전 (v1.0) | 변경 후 | 이유 |
+|---|---|---|---|
+| Nucleo | 연속 2프레임 빨강이면 산불로 확정해 보고 | 빨간 점이 있으면 **후보 사진**만 Zybo로 전송 (1차 감지) | 처리 성능 분배: 카메라 타이밍만 Nucleo가 지킴 |
+| Zybo | 경보 위치 계산·송신만 (영상 처리 없음) | **분석 task**: 후보 사진 여러 장으로 확정 판단(LED 밝기 흔들림, 빨간 영역 크기), **사진 압축** | 피드백: Zybo 계산 성능 활용 |
+| Zybo | 명령 3종, 상태 보고는 heartbeat뿐 | **TC task**(명령 실행·결과 기록) + **TM task**(배터리, 일식, 모드, 사진 칸, 명령 결과, 통신 오류 1초마다), Message buffer로 TM 전달 | 무선 TM만으로 위성 상태 확인 |
+| Zybo | SAFE는 모드 플래그로 촬영·송신을 건너뛰기만 | 고장 task·사진 송신 task 정지(vTaskSuspend), 감시 task 우선순위 3→6(vTaskPrioritySet), 해제 시 복구 | 모드에 따라 스케줄링 자체를 바꿈 |
+| Zybo PL | watchdog 1채널 | **task별 watchdog**(멈춘 task 기록), **hardware trace**(task 전환 시각 기록, trace hook) | 어느 task가 멈췄는지, CPU 부담 없는 측정 |
+| Zybo | 패스가 끊기면 다음 패스에서 사진 처음부터 | 중단된 조각부터 **이어 보내기** | 짧은 패스에서도 끝까지 받기 |
+| Zybo | PC(JTAG)로 실행 | **SD 카드 부팅**, 보조배터리 전원 | 한 방향 연속 회전이라 PC 선 불가 |
+| Nucleo | 촬영이 멈춰도 tick 동작 | SAFE·LOWPWR에서 **tickless idle** | 절전 |
+| 무대 Uno | 태양 LED 항상 켬 (일식은 EPS 조도센서가 방향으로 판단) | **SunTask**: 포토인터럽터 신호 기준으로 일식 구간에 태양 LED 끔 (binary semaphore FromISR + vTaskDelayUntil) | 궤도 일식 구간과 맞추기 |
+| PC | p3_monitor: USB 로그 디버그 화면 | **지상국 GUI**: 위성 관제(요약 카드, 궤도 지도, 이벤트, 명령 버튼) + FreeRTOS 모니터. 무선 TM만 사용 (p3_monitor는 디버그용으로 유지) | 실제 관제처럼 TM 중심 |
+| 전체 | Nucleo Polled loop 비교 모드 | 두 카테고리 비교: 평소 문제(Nucleo Polled loop ↔ FreeRTOS) / 드물지만 치명적인 문제(Zybo 기능 끔 ↔ 켬) | FreeRTOS 적용 효과를 기능별로 보임 |
+
+그 밖에: v1.x 기준값을 기본값으로 반영, Nucleo 산불 상태 비트(event group)를 지역 변수로 단순화
