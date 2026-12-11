@@ -24,6 +24,7 @@
 | `common/` | 모든 보드 공통 통신 규칙 (프레임, CRC, 메시지 종류) |
 | `pc_tools/` | PC 로그 모니터, 지상국 GUI, 카메라 튜닝 툴 |
 | `prebuilt/` | 바로 올리는 완성 파일 (Nucleo .bin, Uno .hex, Zybo bit·elf) |
+| `tools/` | 시험용 단독 코드 (회전판 모터 작동 확인) |
 | `docs/` | 가이드, 설계서, CHANGELOG |
 
 ## 자주 찾는 것
