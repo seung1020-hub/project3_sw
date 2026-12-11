@@ -182,6 +182,10 @@ extern EventGroupHandle_t g_ev;
 
 /* task가 한 바퀴 돌 때마다: event group bit + PL task별 watchdog 채널 kick */
 void alive(EventBits_t bit, int taskno);
+void alive_self(void);                    /* 현재 task의 살아 있음 표시 (긴 대기 중에 씀) */
+extern volatile uint8_t g_at_mode;        /* hc12 at 시험 중: RadioRx가 받은 글자를 g_at_buf로 */
+extern char g_at_buf[24];
+extern volatile uint8_t g_at_len;
 
 typedef struct {
     uint8_t type;       /* P3_T_ALERT / P3_T_SAT_FAULT */

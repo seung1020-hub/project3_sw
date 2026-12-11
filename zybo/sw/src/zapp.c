@@ -25,6 +25,9 @@ SemaphoreHandle_t g_photo_free;
 QueueHandle_t g_alert_q, g_power_mbox;
 EventGroupHandle_t g_ev;
 TaskHandle_t g_task[16];
+volatile uint8_t g_at_mode;
+char g_at_buf[24];
+volatile uint8_t g_at_len;
 ana_param_t g_ana = { 1, 3, 12, 1, 300, 1500 };
 
 typedef struct { uint8_t light_hi, batt, tokens, eclipse; } power_t;
@@ -45,6 +48,15 @@ void alive(EventBits_t bit, int taskno)
 {
     xEventGroupSetBits(g_ev, bit);
     wdt_task_kick(taskno);
+}
+
+/* 지금 돌고 있는 task가 감시 대상이면 살아 있음 표시 (ACK·잠금 대기처럼 정상적으로 오래 기다릴 때) */
+void alive_self(void)
+{
+    TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    int tn;
+    for (tn = TN_RADIO; tn <= TN_TC; tn++)
+        if (g_task[tn] == me) { alive((EventBits_t)1u << tn, tn); return; }   /* EV_ALIVE_xxx = 1 << task 번호 */
 }
 
 void tm_post(const uint8_t *rec, uint8_t len)
@@ -226,7 +238,9 @@ static int photo_slot_for(uint8_t id, int create)
     for (i = 0; i < PHOTO_SLOTS; i++) if (g_photo[i].used && g_photo[i].id == id) return i;
     if (!create) return -1;
     if (!slot_take()) {                                    /* 빈 칸 없음 */
-        LOGW("PHOTO_SLOTS_FULL (%d) photo %u dropped -> E-ZYB-PHOTO", PHOTO_SLOTS, id);
+        static uint8_t s_last_drop = 0xFF;                 /* 사진 1장당 1번만 기록 (조각마다 찍으면 수신 task가 밀려 UART가 넘침) */
+        if (id != s_last_drop) LOGW("PHOTO_SLOTS_FULL (%d) photo %u dropped -> E-ZYB-PHOTO", PHOTO_SLOTS, id);
+        s_last_drop = id;
         return -1;
     }
     for (i = 0; i < PHOTO_SLOTS; i++) if (!g_photo[i].used) {
@@ -397,6 +411,12 @@ static void rx_loop(link_id_t id, EventBits_t alive_bit, int tn, void (*handler)
     for (;;) {
         size_t n = xStreamBufferReceive(l->rx_sb, buf, sizeof(buf), pdMS_TO_TICKS(50));
         size_t i;
+        if (id == LINK_HC12 && g_at_mode) {                    /* hc12 at 시험: 응답 글자만 모음 (stream buffer는 이 task 하나만 읽음) */
+            for (i = 0; i < n; i++)
+                if (buf[i] >= 32 && g_at_len < sizeof(g_at_buf) - 1) g_at_buf[g_at_len++] = (char)buf[i];
+            alive(alive_bit, tn);
+            continue;
+        }
         for (i = 0; i < n; i++) {
             int r = p3_parser_feed(&l->parser, buf[i]);
             if (r == 1) { l->rx_frames++; handler(&l->parser.f); }
@@ -446,7 +466,12 @@ static void analysis_task(void *a)
         if (xQueueReceive(s_fire_q, &fc, pdMS_TO_TICKS(50)) != pdPASS) continue;
 
         if (g_ana.enabled) {
-            t_end = ms_now() + g_ana.window_ms;
+            {   /* LOWPWR에서는 Nucleo가 1초에 1장 → 기준 장수(min_frames)가 모이도록 창을 늘림 */
+                uint32_t win = g_ana.window_ms;
+                uint32_t need = (uint32_t)g_ana.min_frames * 1000u + 500u;
+                if (g_sat.mode == P3_MODE_LOWPWR && win < need) win = need;
+                t_end = ms_now() + win;
+            }
             while ((int32_t)(t_end - ms_now()) > 0 && n < 8) {
                 alive(EV_ALIVE_ANA, TN_ANA);
                 if (xQueueReceive(s_cand_q, &c, pdMS_TO_TICKS(50)) != pdPASS) continue;
@@ -643,6 +668,7 @@ static void downlink_task(void *a)
             }
             sent = 1;
         }
+        if (!sent) vTaskDelay(pdMS_TO_TICKS(100));            /* 패스 중 보낼 사진이 없으면 쉼 (안 쉬면 CPU 독점 → CLI 등 낮은 task 굶음) */
     }
 }
 

@@ -91,22 +91,23 @@ static void print_trace(void)
 
 static void hc12_at(void)
 {
-    uint8_t c;
     char resp[24];
-    int n = 0;
-    TickType_t end;
+    int i;
     LOGI("HC12_AT_TEST SET=LOW, sending 'AT' (radio paused)");
+    radio_lock_test(1);                                    /* 시험 중에는 다른 task의 무선 송신을 막음 */
     hc12_set_pin(0);
     vTaskDelay(pdMS_TO_TICKS(80));
-    xStreamBufferReset(g_link[LINK_HC12].rx_sb);
+    /* 수신 stream buffer는 RadioRx task만 읽어야 함 (둘이 읽으면 configASSERT로 멈춤) → RadioRx가 응답을 g_at_buf에 모아 줌 */
+    g_at_len = 0;
+    g_at_mode = 1;
     uartlite_isr_write(UART_HC12_BASE, (const uint8_t *)"AT", 2);
-    end = xTaskGetTickCount() + pdMS_TO_TICKS(500);
-    while (xTaskGetTickCount() < end && n < (int)sizeof(resp) - 1) {
-        if (xStreamBufferReceive(g_link[LINK_HC12].rx_sb, &c, 1, pdMS_TO_TICKS(50)) == 1 && c >= 32) resp[n++] = (char)c;
-    }
-    resp[n] = 0;
+    for (i = 0; i < 5; i++) { vTaskDelay(pdMS_TO_TICKS(100)); alive_self(); }
+    g_at_mode = 0;
+    memcpy(resp, g_at_buf, g_at_len);
+    resp[g_at_len] = 0;
     hc12_set_pin(1);
-    vTaskDelay(pdMS_TO_TICKS(80));
+    vTaskDelay(pdMS_TO_TICKS(80));                         /* SET을 올린 뒤 모듈이 평상 모드로 돌아올 시간 */
+    radio_lock_test(0);
     if (strstr(resp, "OK")) LOGI("HC12_AT_OK reply='%s' (module + wiring JE1/JE2/JE3 good)", resp);
     else LOGE("HC12_AT_FAIL reply='%s' (check VCC 3V3, GND, JE1->RXD, JE2<-TXD, JE3->SET; module baud must be 9600) -> E-RADIO-AT", resp);
 }

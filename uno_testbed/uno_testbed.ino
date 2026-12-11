@@ -195,6 +195,9 @@ static void ButtonTask(void *)
   }
 }
 
+/* setup()은 FreeRTOS 시작 전: 라이브러리가 delay()를 vTaskDelay()로 바꾸므로 여기서 쓰면 setup이 꼬임 → 바쁜 대기 */
+static void bootWait(uint16_t ms) { while (ms--) delayMicroseconds(1000); }
+
 void setup()
 {
   Serial.begin(115200);
@@ -208,7 +211,7 @@ void setup()
   Serial.println(F(" button D4 = next scenario | photointerrupter D2 | sun D3 | help"));
   Serial.println(F("=========================================="));
   /* 부팅 점검: 산불 LED A, B, C 차례로, 태양 LED 켬 */
-  for (uint8_t i = 0; i < 3; i++) { digitalWrite(FIRE_PIN[i], HIGH); delay(250); digitalWrite(FIRE_PIN[i], LOW); }
+  for (uint8_t i = 0; i < 3; i++) { digitalWrite(FIRE_PIN[i], HIGH); bootWait(250); digitalWrite(FIRE_PIN[i], LOW); }
   sun(true);
   scenQ = xQueueCreate(1, 1);
   passSem = xSemaphoreCreateBinary();

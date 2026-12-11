@@ -294,6 +294,9 @@ static void PassTask(void *)
   }
 }
 
+/* setup()은 FreeRTOS 시작 전: 라이브러리가 delay()를 vTaskDelay()로 바꾸므로 여기서 쓰면 setup이 꼬임 → 바쁜 대기 */
+static void bootWait(uint16_t ms) { while (ms--) delayMicroseconds(1000); }
+
 void setup()
 {
   Serial.begin(115200);
@@ -327,7 +330,7 @@ void setup()
     Serial.println(F("[GND][ERR] OUT_OF_RAM creating tasks -> E-UNO-RAM")); for (;;);
   }
   /* 부팅 점검: RGB 순서대로, 부저 짧게 */
-  rgb(1, 0, 0); delay(150); rgb(0, 1, 0); delay(150); rgb(0, 0, 1); delay(150); rgb(0, 0, 0);
+  rgb(1, 0, 0); bootWait(150); rgb(0, 1, 0); bootWait(150); rgb(0, 0, 1); bootWait(150); rgb(0, 0, 0);
   tone(PIN_BUZ, 1500, 80);
   Serial.print(F("[GND][INF][t=")); Serial.print(millis()); Serial.print(F("] SELFTEST photointerrupter_pin=")); Serial.print(digitalRead(PIN_PASS));
   Serial.print(F(" (block it: value must change) free_ram~")); Serial.println(freeRam());

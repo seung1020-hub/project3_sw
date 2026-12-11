@@ -156,6 +156,9 @@ static void LinkTask(void *)
   }
 }
 
+/* setup()은 FreeRTOS 시작 전: 라이브러리가 delay()를 vTaskDelay()로 바꾸므로 여기서 쓰면 setup이 꼬임 → 바쁜 대기 */
+static void bootWait(uint16_t ms) { while (ms--) delayMicroseconds(1000); }
+
 void setup()
 {
   Serial.begin(115200);
@@ -175,7 +178,7 @@ void setup()
   /* 부팅 점검: LED 전부 한 번 켜기 */
   for (uint8_t i = 0; i < 4; i++) digitalWrite(TOKEN_PIN[i], HIGH);
   for (uint8_t i = 0; i < 2; i++) digitalWrite(LOAD_PIN[i], HIGH);
-  delay(400);
+  bootWait(400);
   for (uint8_t i = 0; i < 2; i++) digitalWrite(LOAD_PIN[i], LOW);
   applyMode();
   Serial.print(F("[EPS][INF][t=")); Serial.print(millis()); Serial.print(F("] SELFTEST ldr=")); Serial.print(analogRead(PIN_LDR));

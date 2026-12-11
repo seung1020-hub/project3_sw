@@ -19,6 +19,23 @@ Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. �
 아직: 실제 보드 동작.
 보드에서 확인되면 `v1.2` 브랜치를 만들어 다음 버전을 시작합니다.
 
+### 보드 시험 (12/11) — 브랜치 `fix/board-test-1211`
+
+확인됨: Zybo 단독(PL watchdog 0.48 s 감지·복구, task별 watchdog, hardware trace), Nucleo↔Zybo(연결, `ping nuc` 1 ms, 사진 전달, 1차·2차 판단, 경보, RLE 768→200 B), EPS↔Zybo(전력 정보, 일식↔해 모드 전환), HC-12(`hc12 at` OK, 지상국 BEACON 수신). 카메라 없이 가짜 사진 모드.
+
+시험에서 찾아 고친 버그
+
+| # | 보드 | 증상 | 원인 | 수정 |
+|---|---|---|---|---|
+| 1 | Zybo | 지상국 ACK가 늦거나 없으면 경보마다 SAFE | ACK 대기(최대 ~1.3 s) 동안 Alert task가 살아 있음 표시를 안 해서 PL watchdog이 멈춤으로 오판 | `radio_send_reliable`: 잠금·ACK를 0.1 s씩 기다리며 `alive_self()` |
+| 2 | Zybo | 사진 칸이 차면 `PHOTO_SLOTS_FULL` 14줄 + Nucleo CRC 오류 | 조각마다 로그 → NucRx task가 밀려 UART Lite FIFO 넘침 | 사진 1장당 1번만 기록 |
+| 3 | Zybo | LOWPWR에서 산불 확정 불가 (`ANA frames=2 -> REJECT`) | Nucleo가 1초에 1장인데 판단 창은 1.5 s | LOWPWR에서는 창을 `min_frames`×1 s + 0.5 s로 |
+| 4 | Zybo | `hc12 at` → `Assert failed stream_buffer.c 811`로 멈춤 | CLI와 RadioRx가 같은 stream buffer를 동시에 읽음 | 시험 중에는 RadioRx가 응답을 모아 줌, 무선 잠금 |
+| 5 | Zybo | 패스 중 CLI 먹통 + watchdog 만료 | 보낼 사진이 없으면 Downlink task(우선순위 2)가 쉬지 않고 돎 | 보낼 사진이 없으면 0.1 s 대기 |
+| 6 | Uno 3대 | 지상국 `SELFTEST` 안 나오고 명령 안 됨 | Arduino_FreeRTOS 11이 `delay()`를 `vTaskDelay()`로 바꿈 → 스케줄러 시작 전 setup에서 호출 | setup에서는 `bootWait()`(바쁜 대기) |
+
+남은 것: Nucleo가 Zybo 신호를 못 받으면 SAFE에서 계속 촬영을 멈춤 → JD1→D2 선 접촉 확인 필요(`ping nuc` 응답 없음). 지상국 새 hex로 `ping gnd`·경보 ACK·사진 다운링크 확인.
+
 기능 변경 (최종 시스템에도 그대로 들어감)
 
 | 보드 | 변경 전 (v1.0) | 변경 후 | 이유 |

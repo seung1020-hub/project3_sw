@@ -186,9 +186,11 @@ void radio_on_ack(uint8_t type, uint8_t seq)
 
 int radio_send_reliable(uint8_t type, const uint8_t *p, uint8_t len, int backoff)
 {
-    int attempt, ok = 0;
+    int attempt, ok = 0, w;
     uint8_t seq;
-    SemaphoreHandle_t lock = radio_lock(portMAX_DELAY);
+    SemaphoreHandle_t lock;
+    /* 기다리는 동안에도 0.1초마다 살아 있음 표시: 안 하면 ACK·잠금 대기(최대 ~1.3 s)를 PL watchdog이 멈춤으로 오판 → SAFE */
+    while ((lock = radio_lock(pdMS_TO_TICKS(100))) == NULL) alive_self();
     taskENTER_CRITICAL();
     seq = ++g_link[LINK_HC12].seq;
     taskEXIT_CRITICAL();
@@ -202,7 +204,11 @@ int radio_send_reliable(uint8_t type, const uint8_t *p, uint8_t len, int backoff
             vTaskDelay(pdMS_TO_TICKS(w));
         }
         link_send_seq(LINK_HC12, type, seq, p, len);
-        if (xSemaphoreTake(s_ack_sem, pdMS_TO_TICKS(P3_ACK_TIMEOUT_MS)) == pdTRUE) { ok = 1; break; }
+        for (w = 0; w < P3_ACK_TIMEOUT_MS && !ok; w += 100) {
+            if (xSemaphoreTake(s_ack_sem, pdMS_TO_TICKS(100)) == pdTRUE) ok = 1;
+            else alive_self();
+        }
+        if (ok) break;
     }
     s_wait_type = 0;
     if (lock) xSemaphoreGive(lock);
