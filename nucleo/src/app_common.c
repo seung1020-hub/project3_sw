@@ -7,6 +7,7 @@ uint8_t g_sat_mode = P3_MODE_NOMINAL;
 uint8_t g_force_photo;          /* 다음 프레임 사진을 무조건 보냄 (CAPTURE_NOW) */
 uint8_t g_test_fire;            /* 다음 프레임을 산불로 처리 (TEST_FIRE) */
 uint8_t g_photo_id;
+uint8_t g_stream;               /* 1 = 매 프레임 사진+빨강 정보를 콘솔로 (PC 카메라 튜닝 툴) */
 
 /* 명령 처리: 두 모드 공통. rx_ms = 마지막 바이트가 도착한 시각 */
 void app_handle_frame(const p3_frame_t *f, uint32_t rx_ms)

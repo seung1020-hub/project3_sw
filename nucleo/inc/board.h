@@ -24,7 +24,7 @@
 #include "stm32f1xx.h"
 #include "p3_proto.h"
 
-#define FW_VERSION  "1.0.0"
+#define FW_VERSION  "1.1.0-dev"
 
 /* ---------- 카메라 핀 ---------- */
 #define CAM_DATA_PORT  GPIOC          /* PC0..PC7 */
@@ -121,6 +121,8 @@ typedef struct {
     uint8_t  img[P3_PHOTO_BYTES];
     uint16_t red_cnt;
     uint8_t  cx, cy;          /* 빨간 영역 중심 (0..31, 0..23) */
+    uint32_t red_sum;         /* 빨간 샘플들의 R 값 합 (밝기, 2차 판단 재료) */
+    uint8_t  red_max;         /* 빨간 샘플 중 가장 밝은 R 값 */
 } frame_result_t;
 int  cam_read_frame(frame_result_t *r);
 void cam_sim_frame(frame_result_t *r, uint32_t t);

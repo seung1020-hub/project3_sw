@@ -12,9 +12,12 @@
 
 중간발표 이전의 팀 코드입니다. 이후 모든 변경의 기준입니다.
 
-## 예정
+## v1.1 성능 확인 + 기능 변경 (브랜치 `v1.1`, 보드 확인 전)
 
-### v1.1 성능 확인 + 기능 변경
+코드 작성 완료. 확인한 것: Uno 3대·Nucleo 컴파일, PC 툴 실행(GUI `--demo`, 사진 조립), Zybo 문법 검사(가짜 헤더), PL 시뮬레이션 통과(Icarus Verilog, `tb_pl_watchdog.v`: task별 watchdog·hardware trace).
+Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. 빌드 수정 3가지: 폴더 이름에 띄어쓰기가 있어도 빌드됨(Vitis 작업 폴더는 `C:\p3_build_vitis`), FreeRTOS 도메인 이름 읽기 수정, BSP에서 `uxTaskGetStackHighWaterMark` 켜기.
+아직: 실제 보드 동작.
+보드에서 확인되면 main에 합치고 태그 `v1.1`을 붙입니다.
 
 기능 변경 (최종 시스템에도 그대로 들어감)
 
@@ -27,7 +30,7 @@
 | Zybo PL | watchdog 1채널 | **task별 watchdog**(멈춘 task 기록), **hardware trace**(task 전환 시각 기록, trace hook) | 어느 task가 멈췄는지, CPU 부담 없는 측정 |
 | Zybo | 패스가 끊기면 다음 패스에서 사진 처음부터 | 중단된 조각부터 **이어 보내기** | 짧은 패스에서도 끝까지 받기 |
 | Zybo | BEACON 수신 간격으로 한 바퀴 시간 추정 | BEACON에 실려 온 한 바퀴 시간으로 경도 계산 (첫 바퀴는 40초) | 무선 재전송 지연 오차 제거 |
-| 지상국 Uno | 포토인터럽터로 패스 시작·끝만 감지 | 한 바퀴 시간·패스 길이를 ms로 계산, BEACON에 4바이트로 실어 보냄, PC에 `LAP period=… pass=…` 출력. TM 수신·TC 송신 | 회전판 속도가 달라도 정확한 값 사용 |
+| 지상국 Uno | 포토인터럽터로 패스 시작·끝만 감지 | 한 바퀴 시간·패스 길이를 ms로 계산, BEACON에 6바이트(한 바퀴 ms 4 B, 패스 ms 2 B)로 실어 보냄, PC에 `LAP period=… pass=…` 출력. TM 수신·TC 송신 | 회전판 속도가 달라도 정확한 값 사용 |
 | Nucleo | 촬영이 멈춰도 tick 동작 | SAFE·LOWPWR에서 **tickless idle** | 절전 |
 | Nucleo | 산불 상태 비트 2개를 event group으로 | 지역 변수 | 한 task만 쓰므로 불필요한 객체 제거 |
 | 무대 Uno | 태양 LED 제어 없음 (일식은 EPS 조도센서가 방향으로 판단) | **SunTask**: 포토인터럽터 신호 기준으로 일식 구간에 태양 LED 끔 (binary semaphore FromISR + vTaskDelayUntil) | 궤도 일식 구간과 맞추기 |
@@ -43,6 +46,8 @@
 | PC | 로그 모니터 | 카메라 튜닝 툴 (실시간 사진, 빨간 판정 표시, 기준값 슬라이더, 기록 저장) | 센서 값 확인 시간 단축 |
 
 v1.x 시험: 카메라 기준값·오탐률, EPS 조도값 한 바퀴 기록, HC-12 성능, Nucleo Polled loop ↔ FreeRTOS, Zybo 기능 끔 ↔ 켬 (FreeRTOS 적용 효과 측정)
+
+## 예정
 
 ### v2.0 최종 시스템 (v1.x에서 달라지는 것만)
 

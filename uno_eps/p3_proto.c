@@ -89,8 +89,10 @@ const char *p3_type_name(uint8_t type)
     case P3_T_PHOTO_CHUNK: return "PHOTO_CHUNK";
     case P3_T_PHOTO_INFO:  return "PHOTO_INFO";
     case P3_T_MEAS:        return "MEAS";
+    case P3_T_CAND:        return "CAND";
     case P3_T_ALERT:       return "ALERT";
     case P3_T_SAT_FAULT:   return "SAT_FAULT";
+    case P3_T_TM:          return "TM";
     case P3_T_BEACON:      return "BEACON";
     case P3_T_LOS:         return "LOS";
     case P3_T_CMD:         return "CMD";

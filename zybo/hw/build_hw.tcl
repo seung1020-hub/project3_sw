@@ -20,8 +20,9 @@ if {$bp ne ""} {
     puts "P3_HW_WARN: Zybo Z7-20 board file not found. PS7 DDR/MIO preset may be wrong -> docs E-ZYB-BOARD"
 }
 
-add_files -norecurse [list "$here/rtl/pl_watchdog.v"]
-add_files -fileset constrs_1 -norecurse "$here/p3_zybo.xdc"
+add_files -norecurse [list "$here/rtl/pl_watchdog.v" "$here/rtl/pl_trace.v"]
+# paths are wrapped in [list] so a folder name with spaces stays one file
+add_files -fileset constrs_1 -norecurse [list "$here/p3_zybo.xdc"]
 update_compile_order -fileset sources_1
 
 create_bd_design "p3_bd"
@@ -49,12 +50,15 @@ set_property -dict [list CONFIG.C_BAUDRATE {9600}] $u3
 # ---- AXI GPIO: gpio_io (ch1  8 = 4+4, ch2  10 = LED3 + RGB6 + HC12 SET) ----
 set g1 [create_bd_cell -type ip -vlnv [ipv axi_gpio] gpio_io]
 set_property -dict [list CONFIG.C_GPIO_WIDTH {8} CONFIG.C_ALL_INPUTS {1} CONFIG.C_IS_DUAL {1} CONFIG.C_GPIO2_WIDTH {10} CONFIG.C_ALL_OUTPUTS_2 {1} CONFIG.C_DOUT_DEFAULT_2 {0x00000200}] $g1
-# ---- AXI GPIO: gpio_wdt (ch1  2 = kick/clear, ch2  1 = expired) ----
+# ---- AXI GPIO: gpio_wdt (ch1 out 10 = [0] kick [1] clear [9:2] task kicks, ch2 in 9 = [0] expired [8:1] task expired) ----
 set g2 [create_bd_cell -type ip -vlnv [ipv axi_gpio] gpio_wdt]
-set_property -dict [list CONFIG.C_GPIO_WIDTH {2} CONFIG.C_ALL_OUTPUTS {1} CONFIG.C_IS_DUAL {1} CONFIG.C_GPIO2_WIDTH {1} CONFIG.C_ALL_INPUTS_2 {1}] $g2
+set_property -dict [list CONFIG.C_GPIO_WIDTH {10} CONFIG.C_ALL_OUTPUTS {1} CONFIG.C_IS_DUAL {1} CONFIG.C_GPIO2_WIDTH {9} CONFIG.C_ALL_INPUTS_2 {1}] $g2
+# ---- AXI GPIO: gpio_trace (ch1 out 10 = [3:0] task no. [8:4] select [9] clear, ch2 in 32 = data) ----
+set g3 [create_bd_cell -type ip -vlnv [ipv axi_gpio] gpio_trace]
+set_property -dict [list CONFIG.C_GPIO_WIDTH {10} CONFIG.C_ALL_OUTPUTS {1} CONFIG.C_IS_DUAL {1} CONFIG.C_GPIO2_WIDTH {32} CONFIG.C_ALL_INPUTS_2 {1}] $g3
 
 # ---- AXI   (interconnect + reset  ) ----
-foreach s {uart_hc12 uart_nuc uart_eps gpio_io gpio_wdt} {
+foreach s {uart_hc12 uart_nuc uart_eps gpio_io gpio_wdt gpio_trace} {
     apply_bd_automation -rule xilinx.com:bd_rule:axi4 -config [list Clk_master {Auto} Clk_slave {Auto} Clk_xbar {Auto} Master {/processing_system7_0/M_AXI_GP0} Slave "/$s/S_AXI" intc_ip {Auto} master_apm {0}] [get_bd_intf_pins $s/S_AXI]
 }
 
@@ -64,7 +68,14 @@ set rst [lindex [get_bd_cells -filter {VLNV =~ "*proc_sys_reset*"}] 0]
 connect_bd_net [get_bd_pins processing_system7_0/FCLK_CLK0] [get_bd_pins pl_watchdog_0/clk]
 connect_bd_net [get_bd_pins $rst/peripheral_aresetn] [get_bd_pins pl_watchdog_0/resetn]
 connect_bd_net [get_bd_pins gpio_wdt/gpio_io_o] [get_bd_pins pl_watchdog_0/ctrl]
-connect_bd_net [get_bd_pins pl_watchdog_0/expired] [get_bd_pins gpio_wdt/gpio2_io_i]
+connect_bd_net [get_bd_pins pl_watchdog_0/status] [get_bd_pins gpio_wdt/gpio2_io_i]
+
+# ---- PL trace (RTL, v1.1) ----
+set trc [create_bd_cell -type module -reference pl_trace pl_trace_0]
+connect_bd_net [get_bd_pins processing_system7_0/FCLK_CLK0] [get_bd_pins pl_trace_0/clk]
+connect_bd_net [get_bd_pins $rst/peripheral_aresetn] [get_bd_pins pl_trace_0/resetn]
+connect_bd_net [get_bd_pins gpio_trace/gpio_io_o] [get_bd_pins pl_trace_0/ctrl]
+connect_bd_net [get_bd_pins pl_trace_0/data] [get_bd_pins gpio_trace/gpio2_io_i]
 
 # ---- : IRQ_F2P[0]=hc12(61) [1]=nuc(62) [2]=eps(63) [3]=wdt(64) ----
 set cc [create_bd_cell -type ip -vlnv [ipv xlconcat] irq_concat]
@@ -99,7 +110,7 @@ foreach seg [get_bd_addr_segs -of_objects [get_bd_addr_spaces processing_system7
 set bdfile [get_files p3_bd.bd]
 generate_target all $bdfile
 set wrapper [make_wrapper -files $bdfile -top]
-add_files -norecurse $wrapper
+add_files -norecurse [list $wrapper]
 set_property top p3_bd_wrapper [current_fileset]
 update_compile_order -fileset sources_1
 

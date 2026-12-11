@@ -5,9 +5,11 @@
  *  LinkRxTask         5      Zybo 명령 수신·즉시 처리                  stream buffer (ISR→task)
  *  CaptureTask        4      200 ms마다 촬영 시작, VSYNC 완료 대기     vTaskDelayUntil, notification FromISR, event group 대기
  *  ReportTask         3      보낼 메시지 큐에서 꺼내 Zybo로 송신       queue (산불은 SendToFront), mutex(UART)
- *  ProcessTask        2      FIFO 읽기 → 32x24 → 빨강 판정             notification, event group(2프레임 확인)
+ *  ProcessTask        2      FIFO 읽기 → 32x24 → 빨간 점(1차 판단)     notification
+ *                            빨간 점이 있으면 CAND(밝기·크기) 매 프레임 + 후보 사진(3초에 한 번)
  *  CliTask            1      디버그 콘솔 명령, LED                     -
  *  (Timer)            6      heartbeat 100 ms, 측정 2 s                software timer (auto-reload)
+ *  SAFE·LOWPWR에서 촬영이 멈추면 tickless idle로 tick을 멈추고 잠 (configUSE_TICKLESS_IDLE)
  */
 #include <string.h>
 #include "board.h"
@@ -18,7 +20,7 @@
 #include "event_groups.h"
 #include "stream_buffer.h"
 
-extern uint8_t g_force_photo, g_test_fire, g_photo_id;
+extern uint8_t g_force_photo, g_test_fire, g_photo_id, g_stream;
 
 typedef struct { uint8_t type, len; uint8_t p[P3_MAX_PAYLOAD]; } out_msg_t;
 
@@ -29,9 +31,7 @@ static StreamBufferHandle_t s_rx_sb;
 static TimerHandle_t s_hb_timer, s_meas_timer;
 static frame_result_t s_frame;
 
-#define EV_CAM_ENABLED  (1u << 0)   /* NOMINAL/LOWPWR 모드일 때만 촬영 */
-#define EV_RED_PREV     (1u << 1)   /* 바로 전 프레임에 빨강 있었음 */
-#define EV_FIRE_HOLD    (1u << 2)   /* 산불 보고 직후 쿨다운 */
+#define EV_CAM_ENABLED  (1u << 0)   /* NOMINAL/LOWPWR 모드일 때만 촬영 (여러 task가 봄) */
 
 static void out(uint8_t type, const uint8_t *p, uint8_t len, int urgent)
 {
@@ -134,10 +134,23 @@ static void send_photo(const uint8_t *img, uint8_t id)
     }
 }
 
+/* 빨간 점이 보이는 프레임마다 Zybo 2차 판단 재료(CAND)를 보냄: 위치, 크기, 밝기 */
+static void send_cand(const frame_result_t *f, uint16_t frame_no)
+{
+    uint8_t p[9];
+    uint32_t s = f->red_sum >> 4;                           /* 16으로 나눠 2 B에 맞춤 */
+    p[0] = f->cx; p[1] = f->cy;
+    p3_put_u16(&p[2], f->red_cnt);
+    p3_put_u16(&p[4], (uint16_t)(s > 65535 ? 65535 : s));
+    p[6] = f->red_max;
+    p3_put_u16(&p[7], frame_no);
+    out(P3_T_CAND, p, 9, 0);
+}
+
 static void process_task(void *arg)
 {
     static uint16_t frame_no;
-    static TickType_t hold_until;
+    TickType_t hold_until = 0;          /* 후보 사진을 보낸 뒤 3초 동안은 CAND만 (지역 변수로 충분) */
     (void)arg;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -145,29 +158,33 @@ static void process_task(void *arg)
         else cam_read_frame(&s_frame);
         frame_no++;
 
-        if (g_test_fire) { g_test_fire--; s_frame.red_cnt = 99; s_frame.cx = 16; s_frame.cy = 12; }
-
-        if (xTaskGetTickCount() > hold_until) xEventGroupClearBits(s_ev, EV_FIRE_HOLD);
+        if (g_test_fire) {
+            g_test_fire--; s_frame.red_cnt = 99; s_frame.cx = 16; s_frame.cy = 12;
+            s_frame.red_max = (uint8_t)(170 + (frame_no * 41) % 80);      /* 흔들리는 밝기 */
+            s_frame.red_sum = (uint32_t)s_frame.red_max * 99;
+        }
 
         if (s_frame.red_cnt >= g_red_pixels_min) {
-            EventBits_t b = xEventGroupGetBits(s_ev);
-            LOGD("RED frame=%u cnt=%u at (%u,%u)", frame_no, s_frame.red_cnt, s_frame.cx, s_frame.cy);
-            if ((b & EV_RED_PREV) && !(b & EV_FIRE_HOLD)) {
-                /* 2프레임 연속 빨강 → 산불 확정 */
+            LOGD("RED frame=%u cnt=%u at (%u,%u) max=%u", frame_no, s_frame.red_cnt, s_frame.cx, s_frame.cy, s_frame.red_max);
+            send_cand(&s_frame, frame_no);
+            if ((int32_t)(xTaskGetTickCount() - hold_until) >= 0) {
+                /* 1차 판단: 빨간 점 → 후보 사진. 확정은 Zybo가 CAND 여러 장으로 */
                 uint8_t p[6];
                 g_photo_id++;
                 p[0] = s_frame.cx; p[1] = s_frame.cy; p[2] = (uint8_t)(s_frame.red_cnt > 255 ? 255 : s_frame.red_cnt);
                 p3_put_u16(&p[3], frame_no);
                 p[5] = g_photo_id;
-                out(P3_T_FIRE, p, 6, 1);                       /* 산불은 큐 맨 앞에 */
+                out(P3_T_FIRE, p, 6, 1);                       /* 후보 알림은 큐 맨 앞에 */
                 send_photo(s_frame.img, g_photo_id);
-                LOGI("FIRE_CONFIRMED x=%u y=%u red=%u photo_id=%u", s_frame.cx, s_frame.cy, s_frame.red_cnt, g_photo_id);
-                xEventGroupSetBits(s_ev, EV_FIRE_HOLD);
+                LOGI("FIRE_CANDIDATE x=%u y=%u red=%u max=%u photo_id=%u", s_frame.cx, s_frame.cy, s_frame.red_cnt, s_frame.red_max, g_photo_id);
                 hold_until = xTaskGetTickCount() + pdMS_TO_TICKS(3000);
             }
-            xEventGroupSetBits(s_ev, EV_RED_PREV);
-        } else {
-            xEventGroupClearBits(s_ev, EV_RED_PREV);
+        }
+
+        if (g_stream) {                                        /* PC 카메라 튜닝 툴용 연속 전송 */
+            LOGI("FRAME no=%u red=%u cx=%u cy=%u sum=%lu max=%u thr=%u,%u,%u", frame_no, s_frame.red_cnt, s_frame.cx, s_frame.cy,
+                 (unsigned long)s_frame.red_sum, s_frame.red_max, g_red_min, g_red_margin, g_red_pixels_min);
+            photo_print_hex((uint8_t)frame_no, s_frame.img);
         }
 
         if (g_force_photo) {

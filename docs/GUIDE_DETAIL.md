@@ -150,7 +150,11 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | D7 / D8 | IN1 / IN2 |
 | D9 / D10 / D11 | 산불 LED A / B / C (220 Ω) |
 | D4 | 시나리오 버튼 (반대쪽 GND) |
+| D2 | 포토인터럽터 OUT (지상국 D2와 같은 신호선을 함께 연결) — v1.1부터 |
+| D3 | 태양 LED (220 Ω, 밝은 LED면 트랜지스터 경유) — v1.1부터 |
 | 모터 드라이버 전원 | 별도 전원(배터리/어댑터), GND는 Uno와 공통 |
+
+v1.1 무대 Uno 명령: `lap`(차광판이 다시 가리면 정지, 처음엔 차광판까지), `back`(반대 방향으로 같은 방식), `lapspeed N`, `sun on|off|auto`, `ecl 시작% 길이%`(일식 구간, 기본 50 35), `pol`(포토인터럽터 극성 반전). 지상국 `lapreset`, 패스가 끝날 때마다 `LAP period=… pass=… avg=… n=…` 출력.
 
 ---
 
@@ -265,6 +269,19 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | EPS | `help` `status` `thr <0~1023>` `sun` `dark` `auto` `batt <0~100>` |
 | 테스트베드 | `help` `s 0~4` `speed 0~255` `stop` `status` |
 | 통합 모니터 | 보드태그 + 명령: `nuc status`, `zyb fault`, `gnd clear`, `eps dark`, `tst s 1` / `ports` / `quit` |
+
+**v1.1에서 추가된 명령**
+
+| 보드 | 명령 | 뜻 |
+|---|---|---|
+| Zybo | `feat [hex]` | FreeRTOS 기능 켬/끔 (효과 비교): 1 경보 SendToFront, 2 무선 Mutex, 4 Counting semaphore, 8 PL watchdog, 10 SAFE suspend. `feat 1F` = 모두 켬 |
+| Zybo | `ana` / `ana on\|off` / `ana <frames> <flicker> <area_min> <area_max> <window_ms>` | 산불 2차 판단 기준값 (기본 3 12 1 300 1500) |
+| Zybo | `trace` / `trace clear` | PL hardware trace: task별 실행 시간(us, %)과 전환 횟수 |
+| Zybo | `inv [n]` / `race [n]` | 우선순위 역전 / 공유 값 꼬임 비교 시험 n회 (`feat`의 2 / 4 비트로 켬·끔) |
+| Nucleo | `stream on\|off` | 매 프레임 사진 + 빨강 정보를 콘솔로 (카메라 튜닝 툴이 사용) |
+| 지상국 | `fault` / `feat XX` / `lapreset` | 무선으로 고장 주입 / 기능 켬·끔 / 한 바퀴 통계 초기화 |
+| 무대 Uno | `lap` `back` `lapspeed N` `sun on\|off\|auto` `ecl 시작% 길이%` `pol` | 한 바퀴 돌기·되감기, 태양 LED, 일식 구간, 포토인터럽터 극성 |
+| PC | `run_gui.bat COM7` (`--demo`), `cam_tuner.bat COM5` | 지상국 관제 GUI, 카메라 튜닝 툴 |
 
 **자주 쓰는 조정**
 - 빨간 불을 못 찾을 때: Nucleo `snap`으로 사진 확인 → `thr 120 40` (기준 낮추기) / 오탐이 많으면 `thr 180 80 3`
