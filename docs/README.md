@@ -4,6 +4,7 @@
 |---|---|
 | `CHANGELOG.md` | 버전별 변경 내용 |
 | `Project3_SW_설계서_v2.pdf` | 소프트웨어 설계서 |
+| `CHANGES_FROM_EASY_GUIDE.md` | 처음 쉬운설명서 → 설계서 v2 달라진 점 |
 | `Project3_SW_버전별_실행가이드.pdf` | v1.x·v2.0 시험·실행 방법 |
 | `GUIDE_QUICK.md` / `GUIDE_DETAIL.md` | 설치·점검 가이드 (요약 / 자세히, GitHub 사용법은 DETAIL 11장) |
 | `ERROR_CODES.md` | 에러 코드 뜻 |
