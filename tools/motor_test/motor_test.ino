@@ -16,7 +16,7 @@
  *   0~255      속도(PWM). 예) 120
  *   f / r      정방향 / 역방향 (멈춘 뒤 바꿈)
  *   s          정지
- *   kick N     킥 시간 ms (0 = 끔, 기본 300)
+ *   kick N     킥 시간 ms (0 = 끔, 기본 800)
  *   min N      최소 PWM (기본 0 = 끔, find 결과 + 10 추천)
  *   boost on|off  자동 부스트 (기본 off, 포토인터럽터 필요)
  *   find       최소 PWM 찾기: 0부터 5씩 올림 -> 판이 움직이기 시작하면 아무 키나 입력
@@ -31,7 +31,7 @@
 int  target = 0, cur = 0;
 bool forward = true;
 int  minPwm = 0, boost = 0;
-int  kickMs = 300;
+int  kickMs = 800;
 bool boostOn = false;
 
 volatile unsigned long lastHit = 0, period = 0;
