@@ -29,7 +29,7 @@ Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. �
 |---|---|---|---|---|
 | 1 | Zybo | 지상국 ACK가 늦거나 없으면 경보마다 SAFE | ACK 대기(최대 ~1.3 s) 동안 Alert task가 살아 있음 표시를 안 해서 PL watchdog이 멈춤으로 오판 | `radio_send_reliable`: 잠금·ACK를 0.1 s씩 기다리며 `alive_self()` |
 | 2 | Zybo | 사진 칸이 차면 `PHOTO_SLOTS_FULL` 14줄 + Nucleo CRC 오류 | 조각마다 로그 → NucRx task가 밀려 UART Lite FIFO 넘침 | 사진 1장당 1번만 기록 |
-| 3 | Zybo | LOWPWR에서 산불 확정 불가 (`ANA frames=2 -> REJECT`) | Nucleo가 1초에 1장인데 판단 창은 1.5 s | LOWPWR에서는 창을 `min_frames`×1 s + 0.5 s로 |
+| 3 | Zybo, Nucleo | LOWPWR에서 산불 확정 불가 (`ANA frames=1~2 -> REJECT`) | Nucleo가 1초에 1장인데 산불은 1~2초면 시야를 지나감, 판단 창은 1.5 s | Zybo: LOWPWR에서는 창을 `min_frames`×1 s + 0.5 s로. Nucleo: 빨간 점을 보면 2초 동안 200 ms 촬영(burst) |
 | 4 | Zybo | `hc12 at` → `Assert failed stream_buffer.c 811`로 멈춤 | CLI와 RadioRx가 같은 stream buffer를 동시에 읽음 | 시험 중에는 RadioRx가 응답을 모아 줌, 무선 잠금 |
 | 5 | Zybo | 패스 중 CLI 먹통 + watchdog 만료 | 보낼 사진이 없으면 Downlink task(우선순위 2)가 쉬지 않고 돎 | 보낼 사진이 없으면 0.1 s 대기 |
 | 6 | Uno 3대 | 지상국 `SELFTEST` 안 나오고 명령 안 됨 | Arduino_FreeRTOS 11이 `delay()`를 `vTaskDelay()`로 바꿈 → 스케줄러 시작 전 setup에서 호출 | setup에서는 `bootWait()`(바쁜 대기) |

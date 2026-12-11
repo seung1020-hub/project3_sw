@@ -32,6 +32,7 @@ static TimerHandle_t s_hb_timer, s_meas_timer;
 static frame_result_t s_frame;
 
 #define EV_CAM_ENABLED  (1u << 0)   /* NOMINAL/LOWPWR 모드일 때만 촬영 (여러 task가 봄) */
+static volatile TickType_t s_burst_until;   /* 빨간 점을 본 뒤 이 시각까지는 LOWPWR여도 빠르게(200 ms) 촬영 */
 
 static void out(uint8_t type, const uint8_t *p, uint8_t len, int urgent)
 {
@@ -105,7 +106,10 @@ static void capture_task(void *arg)
     for (;;) {
         /* SAFE 모드면 여기서 멈춰 기다림 (event group) */
         xEventGroupWaitBits(s_ev, EV_CAM_ENABLED, pdFALSE, pdTRUE, portMAX_DELAY);
-        vTaskDelayUntil(&last, pdMS_TO_TICKS(g_sat_mode == P3_MODE_LOWPWR ? 1000 : 200));
+        {   /* LOWPWR는 1초에 1장. 단, 빨간 점을 보면 2초 동안 200 ms로 (Zybo 2차 판단에 3장 이상 필요, 산불은 금방 지나감) */
+            int slow = g_sat_mode == P3_MODE_LOWPWR && (int32_t)(xTaskGetTickCount() - s_burst_until) >= 0;
+            vTaskDelayUntil(&last, pdMS_TO_TICKS(slow ? 1000 : 200));
+        }
 
         if (g_cam.sim || !g_cam.ok) {
             xTaskNotifyGive(s_process);              /* 가짜 영상 */
@@ -167,6 +171,7 @@ static void process_task(void *arg)
         if (s_frame.red_cnt >= g_red_pixels_min) {
             LOGD("RED frame=%u cnt=%u at (%u,%u) max=%u", frame_no, s_frame.red_cnt, s_frame.cx, s_frame.cy, s_frame.red_max);
             send_cand(&s_frame, frame_no);
+            s_burst_until = xTaskGetTickCount() + pdMS_TO_TICKS(2000);
             if ((int32_t)(xTaskGetTickCount() - hold_until) >= 0) {
                 /* 1차 판단: 빨간 점 → 후보 사진. 확정은 Zybo가 CAND 여러 장으로 */
                 uint8_t p[6];
