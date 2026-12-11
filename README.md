@@ -1,5 +1,14 @@
 # Project 3 — FreeRTOS 큐브위성 산불 감시 테스트베드
 
+## ⬇️ 전체 코드 받기
+
+| 버전 | 다운로드 |
+|---|---|
+| **v1.1 (지금 버전)** | **[v1.1 전체 받기 (zip)](https://github.com/seung1020-hub/project3_sw/archive/refs/heads/v1.1.zip)** |
+| v1.0 (중간발표 이전 원본) | [v1.0 전체 받기 (zip)](https://github.com/seung1020-hub/project3_sw/archive/refs/heads/v1.0.zip) |
+
+누르면 바로 zip이 받아집니다. (위 초록색 **Code** → **Download ZIP** 도 같음)
+
 **처음이면 `docs/TEAM_GUIDE.pdf` (그림 안내서) 또는 `docs/GUIDE_QUICK.pdf` (한 장) → 자세히는 `docs/GUIDE_DETAIL.pdf`.**
 버전별 변경은 `docs/CHANGELOG.md`, 설계는 `docs/Project3_SW_설계서_v2.pdf`, 시험 방법은 `docs/Project3_SW_버전별_실행가이드.pdf`.
 
@@ -13,8 +22,8 @@
 | `uno_ground/` | 지상국 Uno: 패스 감지·무선 수신·명령 송신 |
 | `uno_testbed/` | 무대 Uno (시스템 밖): 회전판 모터·산불 LED |
 | `common/` | 모든 보드 공통 통신 규칙 (프레임, CRC, 메시지 종류) |
-| `pc_tools/` | PC 로그 모니터 |
-| `prebuilt/` | 바로 올리는 완성 파일 (Nucleo .bin, Uno .hex) |
+| `pc_tools/` | PC 로그 모니터, 지상국 GUI, 카메라 튜닝 툴 |
+| `prebuilt/` | 바로 올리는 완성 파일 (Nucleo .bin, Uno .hex, Zybo bit·elf) |
 | `docs/` | 가이드, 설계서, CHANGELOG |
 
 ## 자주 찾는 것
