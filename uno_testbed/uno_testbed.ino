@@ -8,6 +8,8 @@
  * 모터 정격과 실제 공급 전압을 확인한 뒤 시험할 것. PWM은 전압 보호 기능이 아님.
  * USB 시리얼 115200 bps, 줄바꿈 전송. 예: sun on / sun off / speed 100 / stop
  * 12/12 추가: 포토인터럽터로 한 바퀴 주기(AOS 간격)와 패스 시간 계산 ("[PHOTO] AOS lap=… / LOS pass=…", status, lapreset).
+ * 12/12 추가: 궤도 일식 = LOS 뒤 한 바퀴의 ecl 시작 %부터 길이 % 동안 태양 LED 끔 (기본 15 35, 실제 저궤도 일식 약 35 %).
+ *            'ecl S L'로 바꿈, 'ecl pass' = 예전 방식(포토인터럽터가 가린 동안만 끔).
  */
 #include <Arduino_FreeRTOS.h>
 #include <Arduino.h>
@@ -34,6 +36,9 @@ static uint8_t stableButton, diffCount;
 // 한 바퀴·패스 시간 (ConsoleTask에서만 갱신). AOS = 가려지기 시작, LOS = 풀림
 static uint32_t aosMs, lapMs, lapSum;
 static uint16_t passMs, lapCount;
+// 궤도 일식: LOS 뒤 한 바퀴의 eclStartPct %에서 eclLenPct % 동안 태양 끔. SunTask가 읽으므로 32비트 값은 critical section으로
+static volatile uint32_t losMs, lapForEcl;
+static volatile uint8_t eclOrbit = 1, eclStartPct = 15, eclLenPct = 35;
 
 // 태양 LED 4개의 출력은 여기서만 바꾼다.
 static void sun(bool on) {
@@ -73,13 +78,29 @@ static void MotorTask(void *) {
 
 static void SunTask(void *) {
   uint8_t requested = 0;  // run 또는 sun on으로 켠 상태를 기억
+  bool inEcl = false;
   for (;;) {
     uint8_t on;
-    // 켜기 요청 중에만 한 틱마다 D2를 읽는다. 끄기 명령은 즉시 받는다.
+    // 켜기 요청 중에만 한 틱마다 확인한다. 끄기 명령은 즉시 받는다.
     if (xQueueReceive(sunQ, &on, requested ? 1 : portMAX_DELAY) == pdPASS) {
       requested = on;
     }
-    const bool light = requested && digitalRead(PIN_PHOTO) != PHOTO_BLOCKED;
+    bool dark;
+    if (!eclOrbit) {
+      dark = digitalRead(PIN_PHOTO) == PHOTO_BLOCKED;           // 예전 방식: 가린 동안만
+    } else {
+      uint32_t los, lap;
+      taskENTER_CRITICAL(); los = losMs; lap = lapForEcl; taskEXIT_CRITICAL();
+      if (!lap) lap = 40000UL;                                   // 첫 바퀴: 40초로 계산
+      const uint32_t s0 = lap / 100 * eclStartPct, s1 = s0 + lap / 100 * eclLenPct, t = millis() - los;
+      dark = los && t >= s0 && t < s1;                           // LOS 뒤 s0~s1 = 궤도 일식
+      if (dark != inEcl) {
+        inEcl = dark;
+        if (dark) { Serial.print(F("[SUN] eclipse start  LOS+")); Serial.print(s0); Serial.print(F("ms len=")); Serial.print(s1 - s0); Serial.println(F("ms")); }
+        else Serial.println(F("[SUN] eclipse end"));
+      }
+    }
+    const bool light = requested && !dark;
     if (light != sunOn) sun(light);
   }
 }
@@ -149,7 +170,9 @@ static void statusLine() {
   Serial.print(F(" SUN=")); Serial.print(sunOn ? F("ON") : F("OFF"));
   Serial.print(F(" FIRE=")); Serial.print(scenario);
   Serial.print(F(" LAP=")); Serial.print(lapMs); Serial.print(F("ms PASS=")); Serial.print(passMs);
-  Serial.print(F("ms AVG=")); Serial.print(lapCount ? lapSum / lapCount : 0); Serial.print(F("ms N=")); Serial.println(lapCount);
+  Serial.print(F("ms AVG=")); Serial.print(lapCount ? lapSum / lapCount : 0); Serial.print(F("ms N=")); Serial.print(lapCount);
+  if (eclOrbit) { Serial.print(F(" ECL=LOS+")); Serial.print(eclStartPct); Serial.print(F("%/")); Serial.print(eclLenPct); Serial.println(F("%")); }
+  else Serial.println(F(" ECL=pass"));
 }
 
 static void handleLine(const char *s) {
@@ -158,6 +181,7 @@ static void handleLine(const char *s) {
     Serial.println(F("s 0=off | s 1=A | s 2=B | s 3=C | s 4=ABC | D4 button=next"));
     Serial.println(F("run = motor + sun, stop = motor only, jog = ~300 ms. N=1..255, speed accepts 0."));
     Serial.println(F("lapreset = clear lap/pass statistics (AOS interval, pass length)"));
+    Serial.println(F("ecl S L = eclipse from LOS+S% of lap for L% (default 15 35) | ecl pass = sun off only while blocked"));
     return;
   }
   if (!strcmp(s, "sun on")) requestSun(1);
@@ -171,6 +195,13 @@ static void handleLine(const char *s) {
   }
   else if (!strcmp(s, "stop")) requestMotor(0, false);
   else if (!strcmp(s, "lapreset")) { aosMs = lapMs = lapSum = 0; passMs = lapCount = 0; }
+  else if (!strcmp(s, "ecl pass")) eclOrbit = 0;
+  else if (!strncmp(s, "ecl ", 4)) {
+    const char *sp = strchr(s + 4, ' ');
+    int a = atoi(s + 4), l = sp ? atoi(sp + 1) : -1;
+    if (a < 0 || a > 100 || l < 1 || a + l > 100) { Serial.println(F("ERR use ecl START% LEN% (sum <= 100) or ecl pass")); return; }
+    eclStartPct = (uint8_t)a; eclLenPct = (uint8_t)l; eclOrbit = 1;
+  }
   else if (!strcmp(s, "all off")) {
     requestMotor(0, false);
     requestSun(0);
@@ -209,6 +240,7 @@ static void reportPhotoChange() {
     if (aosMs) {
       lapMs = now - aosMs;                                   // 한 바퀴 = 지난 AOS → 이번 AOS
       if (lapCount < 1000) { lapSum += lapMs; lapCount++; }
+      if (lapMs > 3000) { taskENTER_CRITICAL(); lapForEcl = lapMs; taskEXIT_CRITICAL(); }   // 일식 계산용
     }
     aosMs = now;
     Serial.print(F("[PHOTO] 포토인터럽터 감지 (AOS)  D2=")); Serial.print(level);
@@ -218,6 +250,7 @@ static void reportPhotoChange() {
     } else Serial.println(F("  lap=- (first)"));
   } else {
     if (aosMs) passMs = (uint16_t)min(now - aosMs, 65535UL);  // 패스 = AOS → LOS
+    taskENTER_CRITICAL(); losMs = now; taskEXIT_CRITICAL();    // 궤도 일식 기준
     Serial.print(F("[PHOTO] 포토인터럽터 감지 해제 (LOS)  D2=")); Serial.print(level);
     Serial.print(F("  pass=")); Serial.print(passMs); Serial.println(F("ms"));
   }
@@ -266,7 +299,7 @@ void setup() {
   fireQ = xQueueCreate(1, sizeof(uint8_t));
   if (!motorQ || !sunQ || !fireQ ||
       xTaskCreate(MotorTask, "Motor", 144, NULL, 2, NULL) != pdPASS ||
-      xTaskCreate(SunTask, "Sun", 128, NULL, 2, NULL) != pdPASS ||
+      xTaskCreate(SunTask, "Sun", 176, NULL, 2, NULL) != pdPASS ||
       xTaskCreate(FireTask, "Fire", 144, NULL, 2, NULL) != pdPASS ||
       xTaskCreate(ConsoleTask, "USB", 224, NULL, 1, NULL) != pdPASS) {
     Serial.println(F("ERR FreeRTOS RAM"));
