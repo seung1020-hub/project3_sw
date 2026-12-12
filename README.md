@@ -9,6 +9,8 @@
 
 누르면 바로 zip이 받아집니다. (위 초록색 **Code** → **Download ZIP** 도 같음)
 
+> **v1.1 상태 (12/12)**: 보드 4대 연결·산불 경보·고화질 사진 무선 전송까지 확인. 아직 안 된 것(회전판 구동, 일식 기준값, 객체 인식, Zybo SD 부팅 등)은 `docs/CHANGELOG.md`의 "v1.1 최종 상태".
+
 **처음이면 `docs/TEAM_GUIDE.pdf` (그림 안내서) 또는 `docs/GUIDE_QUICK.pdf` (한 장) → 자세히는 `docs/GUIDE_DETAIL.pdf`.**
 버전별 변경은 `docs/CHANGELOG.md`, 설계는 `docs/Project3_SW_설계서_v2.pdf`, 시험 방법은 `docs/Project3_SW_버전별_실행가이드.pdf`.
 

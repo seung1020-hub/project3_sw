@@ -12,7 +12,27 @@
 
 중간발표 이전의 팀 코드입니다. 이후 모든 변경의 기준입니다.
 
-## v1.1 성능 확인 + 기능 변경 (브랜치 `v1.1`, 보드 확인 전)
+## v1.1 성능 확인 + 기능 변경 (브랜치 `v1.1`, 12/12 보드 확인 반영)
+
+### v1.1 최종 상태 (12/12 21:40, 하드웨어 팀 보드 시험까지)
+
+된 것 (보드 4대에서 확인)
+- 보드 4대 링크 양방향 (Zybo↔Nucleo, Zybo↔EPS, 위성↔지상국 무선 CRC 0)
+- 실제 카메라 (160x120, 컬러바 정상), 산불 1차·2차 판단 → 경보 → 지상국 ACK (평균 99 ms)
+- 고화질 사진: 160x120 → Zybo JPEG → 지상국 GUI (약 550 B, 0.9 s, 빠진 조각 0)
+- SAFE·PL watchdog·고장 주입/복구, FreeRTOS 효과 측정 (Mutex/Binary, Counting semaphore, CPU 사용량)
+- 무대 Uno 최종 코드 (모터 1개, 태양 LED 4개, 한 바퀴·패스 시간, 궤도 일식 %) — 컴파일까지
+
+안 된 것 (다음 작업)
+- 회전판 구동: 바퀴 마찰·유격으로 일정 구간에서 멈춤 (부품 교체 예정)
+- 무대 Uno 최종 코드 보드 시험, 포토인터럽터를 무대·지상국 Uno에 같이 연결
+- 조도센서 일식 기준값 (EPS `thr`) — 회전 중 일식 구분 미확인
+- 카메라 객체 인식 (학습 필요), 노출 조정, 회전 중 산불 감지
+- Zybo SD 카드 부팅 + 보조배터리 (지금은 PC에서 JTAG로 올려야 하고 전원이 꺼지면 지워짐)
+- Nucleo FreeRTOS vs super loop 측정
+- 주의: 지상국 Uno RAM 여유 적음, USB 허브가 가끔 끊김 (Nucleo 리셋 → 위성 SAFE)
+- 자동 촬영(5초마다 사진)은 시험 브랜치 `test/1212-auto-photo`에만 있음 (v1.1에 안 합침)
+
 
 코드 작성 완료. 확인한 것: Uno 3대·Nucleo 컴파일, PC 툴 실행(GUI `--demo`, 사진 조립), Zybo 문법 검사(가짜 헤더), PL 시뮬레이션 통과(Icarus Verilog, `tb_pl_watchdog.v`: task별 watchdog·hardware trace).
 Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. 빌드 수정 3가지: 폴더 이름에 띄어쓰기가 있어도 빌드됨(Vitis 작업 폴더는 `C:\p3_build_vitis`), FreeRTOS 도메인 이름 읽기 수정, BSP에서 `uxTaskGetStackHighWaterMark` 켜기.
