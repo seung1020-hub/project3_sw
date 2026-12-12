@@ -47,6 +47,9 @@ enum {
     P3_T_MEAS        = 0x13, /* Nucleo→Zybo: 측정값 (super loop 비교)               */
     P3_T_CAND        = 0x14, /* Nucleo→Zybo: 빨간 점이 보이는 프레임마다 (2차 판단 재료)
                                 x, y, red_cnt(2), red_sum(2), red_max, frame_no(2) = 9 B */
+    P3_T_FULL_CHUNK  = 0x15, /* Nucleo→Zybo: 160x120 RGB565 원본. photo_id, idx(2), data[23] (12/12) */
+    P3_T_PHOTO_END   = 0x16, /* Zybo→지상국: photo_id. 조각을 연달아 다 보냈음 → 지상국이 NACK으로 답 */
+    P3_T_PHOTO_NACK  = 0x17, /* 지상국→Zybo: photo_id, 빠진 조각 bitmap[24] (bit i = 조각 i 없음) */
     P3_T_ALERT       = 0x20, /* Zybo→지상국: site, lat_e4(4), lon_e4(4), photo_id    */
     P3_T_SAT_FAULT   = 0x21, /* Zybo→지상국: reason, detail                         */
     P3_T_TM          = 0x22, /* Zybo→지상국: 1초마다 상태 보고 (아래 P3_TM_* 위치)   */
@@ -70,7 +73,8 @@ enum {
     P3_CMD_TEST_FIRE    = 5, /* Zybo→Nucleo: 가짜 산불 감지 (점검용)           */
     P3_CMD_CAM_PATTERN  = 6, /* Zybo→Nucleo: arg=1 컬러바 / 0 실제 영상         */
     P3_CMD_FAULT_INJECT = 7, /* 지상국→Zybo: arg=고장 종류 (1 = Alert task 무한 루프) */
-    P3_CMD_FEATURE_SET  = 8  /* 지상국→Zybo: arg=P3_FEAT_* 비트 (효과 비교용 켬/끔) */
+    P3_CMD_FEATURE_SET  = 8, /* 지상국→Zybo: arg=P3_FEAT_* 비트 (효과 비교용 켬/끔) */
+    P3_CMD_FULL_PHOTO   = 9  /* Zybo→Nucleo: arg=photo_id. 다음 프레임을 160x120 원본으로 보냄 (12/12) */
 };
 
 /* ---------- 효과 비교용 기능 비트 (P3_CMD_FEATURE_SET, TM features) ---------- */
@@ -106,7 +110,8 @@ enum {
 };
 
 /* PHOTO_INFO codec */
-enum { P3_CODEC_RAW = 0, P3_CODEC_RLE = 1 };
+enum { P3_CODEC_RAW = 0, P3_CODEC_RLE = 1,
+       P3_CODEC_JPEG = 2 };  /* 12/12: JPEG 본문만 (머리는 표준 표로 PC가 다시 붙임). PHOTO_INFO [7] = 품질 */
 
 /* ---------- 위성 모드 ---------- */
 enum {
@@ -131,6 +136,16 @@ enum {
 #define P3_PHOTO_BYTES    (P3_PHOTO_W * P3_PHOTO_H)
 #define P3_CHUNK_DATA     24
 #define P3_PHOTO_CHUNKS   (P3_PHOTO_BYTES / P3_CHUNK_DATA)   /* 32 */
+
+/* ---------- 고화질 사진 (12/12): Nucleo→Zybo 160x120 RGB565, Zybo가 JPEG로 압축해 지상국으로 ---------- */
+#define P3_FULL_W          160
+#define P3_FULL_H          120
+#define P3_FULL_BYTES      (P3_FULL_W * P3_FULL_H * 2)                         /* 38400 */
+#define P3_FULL_CHUNK_DATA 23
+#define P3_FULL_CHUNKS     ((P3_FULL_BYTES + P3_FULL_CHUNK_DATA - 1) / P3_FULL_CHUNK_DATA)   /* 1670 */
+#define P3_NACK_BYTES      24                                                  /* bitmap → 조각 최대 192개 */
+#define P3_DL_MAX_CHUNKS   (P3_NACK_BYTES * 8)                                 /* 192 */
+#define P3_DL_MAX_BYTES    (P3_DL_MAX_CHUNKS * P3_CHUNK_DATA)                  /* 4608 */
 
 /* ---------- 타이밍 ---------- */
 #define P3_HB_PERIOD_MS     100

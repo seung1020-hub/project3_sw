@@ -161,6 +161,13 @@ typedef struct {
     uint32_t got_mask;            /* 받은 조각 bit */
     uint8_t  img[P3_PHOTO_BYTES];
     uint8_t  comp[P3_PHOTO_BYTES];/* 압축본 (원본보다 작을 때만 사용) */
+    /* 12/12 고화질: 확정 뒤 Nucleo에 160x120 요청 → 다 오면 JPEG → 연달아 보내고 NACK으로 빠진 것만 다시 */
+    uint8_t  full_req, full_rx, full_done, jpeg_q, dl_started;
+    uint16_t full_got, jpeg_hdr;
+    uint32_t full_req_ms, full_t0_ms;
+    uint8_t  full_mask[(P3_FULL_CHUNKS + 7) / 8];
+    uint8_t  miss[P3_NACK_BYTES];  /* 지상국이 아직 못 받은 조각 bit */
+    uint8_t  jpeg[P3_DL_MAX_BYTES + 1024];
 } photo_slot_t;
 extern photo_slot_t g_photo[PHOTO_SLOTS];
 extern SemaphoreHandle_t g_photo_free;   /* counting semaphore: 빈 칸 수 */
@@ -182,6 +189,11 @@ extern EventGroupHandle_t g_ev;
 
 /* task가 한 바퀴 돌 때마다: event group bit + PL task별 watchdog 채널 kick */
 void alive(EventBits_t bit, int taskno);
+void alive_self(void);                    /* 현재 task의 살아 있음 표시 (긴 대기 중에 씀) */
+extern volatile uint8_t g_at_mode;        /* hc12 at 시험 중: RadioRx가 받은 글자를 g_at_buf로 */
+extern char g_at_buf[64];
+extern volatile uint8_t g_at_pause_hb;   /* hc12 AT 시험 중 HB 송신 멈춤 */
+extern volatile uint8_t g_at_len;
 
 typedef struct {
     uint8_t type;       /* P3_T_ALERT / P3_T_SAT_FAULT */

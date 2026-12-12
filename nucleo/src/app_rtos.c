@@ -19,6 +19,7 @@
 #include "timers.h"
 #include "event_groups.h"
 #include "stream_buffer.h"
+#include "semphr.h"
 
 extern uint8_t g_force_photo, g_test_fire, g_photo_id, g_stream;
 
@@ -30,8 +31,10 @@ static EventGroupHandle_t s_ev;
 static StreamBufferHandle_t s_rx_sb;
 static TimerHandle_t s_hb_timer, s_meas_timer;
 static frame_result_t s_frame;
+static SemaphoreHandle_t s_frame_free;   /* Process가 FIFO를 다 쓴 뒤 줌 → Capture가 받아야 다음 촬영 (12/12) */
 
 #define EV_CAM_ENABLED  (1u << 0)   /* NOMINAL/LOWPWR 모드일 때만 촬영 (여러 task가 봄) */
+static volatile TickType_t s_burst_until;   /* 빨간 점을 본 뒤 이 시각까지는 LOWPWR여도 빠르게(200 ms) 촬영 */
 
 static void out(uint8_t type, const uint8_t *p, uint8_t len, int urgent)
 {
@@ -47,11 +50,12 @@ static void out(uint8_t type, const uint8_t *p, uint8_t len, int urgent)
     }
 }
 
-static void vsync_cb(void)
+static void vsync_cb(void) { g_meas.vsync_seen++; }
+
+static void frame_done_cb(void)                 /* 한 프레임이 FIFO에 다 들어옴 (VSYNC/HREF ISR) */
 {
     BaseType_t woken = pdFALSE;
-    g_meas.vsync_seen++;
-    if (cam_vsync_isr()) vTaskNotifyGiveFromISR(s_capture, &woken);
+    vTaskNotifyGiveFromISR(s_capture, &woken);
     portYIELD_FROM_ISR(woken);
 }
 
@@ -105,21 +109,66 @@ static void capture_task(void *arg)
     for (;;) {
         /* SAFE 모드면 여기서 멈춰 기다림 (event group) */
         xEventGroupWaitBits(s_ev, EV_CAM_ENABLED, pdFALSE, pdTRUE, portMAX_DELAY);
-        vTaskDelayUntil(&last, pdMS_TO_TICKS(g_sat_mode == P3_MODE_LOWPWR ? 1000 : 200));
+        {   /* LOWPWR는 1초에 1장. 단, 빨간 점을 보면 2초 동안 200 ms로 (Zybo 2차 판단에 3장 이상 필요, 산불은 금방 지나감) */
+            int slow = g_sat_mode == P3_MODE_LOWPWR && (int32_t)(xTaskGetTickCount() - s_burst_until) >= 0;
+            vTaskDelayUntil(&last, pdMS_TO_TICKS(slow ? 1000 : 200));
+        }
 
         if (g_cam.sim || !g_cam.ok) {
             xTaskNotifyGive(s_process);              /* 가짜 영상 */
             continue;
         }
+        /* Process가 이전 프레임(고화질 전송 포함)을 다 쓸 때까지 다음 촬영을 걸지 않음: FIFO가 덮이지 않게 */
+        xSemaphoreTake(s_frame_free, portMAX_DELAY);
         ulTaskNotifyTake(pdTRUE, 0);                 /* 남은 알림 비우기 */
         cam_arm();
-        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(400)) == 0) {
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(600)) == 0) {   /* 실제 카메라 ~6 fps: 다음 VSYNC + 한 프레임 = 최대 ~330 ms */
             g_cam.timeouts++;
-            LOGE("CAM_VSYNC_TIMEOUT no frame in 400ms (check VSYNC=PA0, WEN=PA4, WRST=PB12) -> E-NUC-CAM3");
+            LOGE("CAM_VSYNC_TIMEOUT no frame in 600ms (check VSYNC=PA0, WEN=PA4, WRST=PB12) -> E-NUC-CAM3");
+            xSemaphoreGive(s_frame_free);            /* Process에 안 넘겼으니 직접 돌려줌 */
             continue;
         }
         xTaskNotifyGive(s_process);
     }
+}
+
+/* 고화질 원본 160x120 RGB565 = 38400 B를 23 B씩 1670조각 (115200 bps로 약 4.5초).
+   큐에 늘 4칸 이상 남겨 heartbeat(100 ms)가 밀리지 않게 함 → Zybo가 NUC_HB_LOST로 SAFE 안 감 */
+static void send_full(uint8_t id)
+{
+    uint8_t p[3 + P3_FULL_CHUNK_DATA];
+    uint32_t idx, off = 0, t0 = millis();
+    cam_full_begin();
+    for (idx = 0; idx < P3_FULL_CHUNKS; idx++) {
+        uint32_t n = P3_FULL_BYTES - off;
+        if (n > P3_FULL_CHUNK_DATA) n = P3_FULL_CHUNK_DATA;
+        p[0] = id; p[1] = (uint8_t)(idx >> 8); p[2] = (uint8_t)idx;
+        cam_full_read(&p[3], n);
+        off += n;
+        while (uxQueueSpacesAvailable(s_outq) < 4) vTaskDelay(1);
+        out(P3_T_FULL_CHUNK, p, (uint8_t)(3 + n), 0);
+    }
+    LOGI("FULL_PHOTO_SENT id=%u %ux%u %lu B in %lu ms", id, P3_FULL_W, P3_FULL_H, (unsigned long)P3_FULL_BYTES, (unsigned long)(millis() - t0));
+}
+
+/* 'dump' 명령: 지금 프레임 160x120 RGB565를 USB 콘솔에 hex로 (PC에서 JPEG 화질 확인용, 12/12) */
+volatile uint8_t g_dump_req;
+static void dump_full(void)
+{
+    static uint8_t row[P3_FULL_W * 2];
+    static char hex[P3_FULL_W * 4 + 1];
+    static const char hx[] = "0123456789ABCDEF";
+    uint32_t y, i;
+    cam_full_begin();
+    LOGI("FULL_DUMP_BEGIN w=%u h=%u fmt=RGB565", P3_FULL_W, P3_FULL_H);
+    for (y = 0; y < P3_FULL_H; y++) {
+        cam_full_read(row, sizeof(row));
+        for (i = 0; i < sizeof(row); i++) { hex[i * 2] = hx[row[i] >> 4]; hex[i * 2 + 1] = hx[row[i] & 15]; }
+        log_lock();
+        con_write("FULLROW ", 8); con_write(hex, sizeof(row) * 2); con_write("\n", 1);
+        log_unlock();
+    }
+    LOGI("FULL_DUMP_END");
 }
 
 static void send_photo(const uint8_t *img, uint8_t id)
@@ -159,7 +208,7 @@ static void process_task(void *arg)
         frame_no++;
 
         if (g_test_fire) {
-            g_test_fire--; s_frame.red_cnt = 99; s_frame.cx = 16; s_frame.cy = 12;
+            g_test_fire--; s_frame.red_cnt = 99; s_frame.cx = 16; s_frame.cy = 12;   /* 12/12: 6장 → Zybo 2차 판단(3장 이상)까지 통과 */
             s_frame.red_max = (uint8_t)(170 + (frame_no * 41) % 80);      /* 흔들리는 밝기 */
             s_frame.red_sum = (uint32_t)s_frame.red_max * 99;
         }
@@ -167,6 +216,7 @@ static void process_task(void *arg)
         if (s_frame.red_cnt >= g_red_pixels_min) {
             LOGD("RED frame=%u cnt=%u at (%u,%u) max=%u", frame_no, s_frame.red_cnt, s_frame.cx, s_frame.cy, s_frame.red_max);
             send_cand(&s_frame, frame_no);
+            s_burst_until = xTaskGetTickCount() + pdMS_TO_TICKS(2000);
             if ((int32_t)(xTaskGetTickCount() - hold_until) >= 0) {
                 /* 1차 판단: 빨간 점 → 후보 사진. 확정은 Zybo가 CAND 여러 장으로 */
                 uint8_t p[6];
@@ -195,7 +245,16 @@ static void process_task(void *arg)
             photo_print_hex(g_photo_id, s_frame.img);
             LOGI("SNAP red_cnt=%u center=(%u,%u) read_ms=%lu", s_frame.red_cnt, s_frame.cx, s_frame.cy, (unsigned long)g_cam.last_read_ms);
             LOGI("PHOTO_SENT id=%u (CAPTURE_NOW)", g_photo_id);
+            if (g_cam.ok && !g_cam.sim && g_cam.src_w == P3_FULL_W) send_full(g_photo_id);   /* 같은 프레임 고화질도 */
         }
+
+        if (g_full_req) {                                      /* Zybo가 산불 확정 뒤 요청: 지금 프레임을 고화질로 */
+            g_full_req = 0;
+            if (g_cam.ok && !g_cam.sim && g_cam.src_w == P3_FULL_W) send_full(g_full_id);
+            else LOGW("FULL_PHOTO skipped (camera %s, %ux%u)", g_cam.ok && !g_cam.sim ? "ok" : "off/sim", g_cam.src_w, g_cam.src_h);
+        }
+        if (g_dump_req) { g_dump_req = 0; if (g_cam.ok && !g_cam.sim && g_cam.src_w == P3_FULL_W) dump_full(); }
+        xSemaphoreGive(s_frame_free);                          /* 이 프레임 다 씀 → 다음 촬영 허용 */
     }
 }
 
@@ -241,12 +300,15 @@ void app_rtos_start(void)
     s_outq   = xQueueCreate(40, sizeof(out_msg_t));
     s_ev     = xEventGroupCreate();
     s_rx_sb  = xStreamBufferCreate(128, 1);
+    s_frame_free = xSemaphoreCreateBinary();
+    configASSERT(s_frame_free);
+    xSemaphoreGive(s_frame_free);
     configASSERT(s_outq && s_ev && s_rx_sb);
     link_hw_set_rtos(s_rx_sb);
 
-    xTaskCreate(link_rx_task, "LinkRx",  160, NULL, 5, NULL);
-    xTaskCreate(capture_task, "Capture", 128, NULL, 4, &s_capture);
-    xTaskCreate(report_task,  "Report",  160, NULL, 3, NULL);
+    xTaskCreate(link_rx_task, "LinkRx",  384, NULL, 5, NULL);   /* 160: Zybo 데이터 받자마자 STACK_OVERFLOW (12/11 안재원) */
+    xTaskCreate(capture_task, "Capture", 256, NULL, 4, &s_capture);   /* 128: LOGE(vsnprintf) 한 번에 STACK_OVERFLOW (12/12) */
+    xTaskCreate(report_task,  "Report",  256, NULL, 3, NULL);   /* 160 -> 256 (12/11 안재원) */
     xTaskCreate(process_task, "Process", 256, NULL, 2, &s_process);
     xTaskCreate(cli_task,     "Cli",     256, NULL, 1, NULL);
 
@@ -257,6 +319,7 @@ void app_rtos_start(void)
 
     xEventGroupSetBits(s_ev, EV_CAM_ENABLED);
     vsync_set_callback(vsync_cb);
+    cam_set_done_callback(frame_done_cb);
     vsync_irq_enable(1);
 
     LOGI("RTOS_START 5 tasks + 2 timers (FreeRTOS mode)");

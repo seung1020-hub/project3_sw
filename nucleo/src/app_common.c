@@ -8,6 +8,7 @@ uint8_t g_force_photo;          /* 다음 프레임 사진을 무조건 보냄 (
 uint8_t g_test_fire;            /* 다음 프레임을 산불로 처리 (TEST_FIRE) */
 uint8_t g_photo_id;
 uint8_t g_stream;               /* 1 = 매 프레임 사진+빨강 정보를 콘솔로 (PC 카메라 튜닝 툴) */
+volatile uint8_t g_full_req, g_full_id;   /* Zybo FULL_PHOTO 요청: 다음 프레임을 160x120 원본으로 (12/12) */
 
 /* 명령 처리: 두 모드 공통. rx_ms = 마지막 바이트가 도착한 시각 */
 void app_handle_frame(const p3_frame_t *f, uint32_t rx_ms)
@@ -33,8 +34,9 @@ void app_handle_frame(const p3_frame_t *f, uint32_t rx_ms)
         if (f->len < 1) break;
         switch (f->payload[0]) {
         case P3_CMD_CAPTURE_NOW: g_force_photo = 1; LOGI("CMD CAPTURE_NOW"); break;
-        case P3_CMD_TEST_FIRE:   g_test_fire = 2;   LOGI("CMD TEST_FIRE (next frame reported as fire)"); break;
+        case P3_CMD_TEST_FIRE:   g_test_fire = 6;   LOGI("CMD TEST_FIRE (next 6 frames reported as fire)"); break;
         case P3_CMD_CAM_PATTERN: cam_set_colorbar(f->len > 1 ? f->payload[1] : 1); break;
+        case P3_CMD_FULL_PHOTO:  g_full_id = f->len > 1 ? f->payload[1] : 0; g_full_req = 1; LOGI("CMD FULL_PHOTO id=%u (next frame 160x120)", g_full_id); break;
         default: LOGW("CMD_UNKNOWN code=%u", f->payload[0]); break;
         }
         break;
@@ -96,8 +98,11 @@ void app_print_status(void)
     con_printf("sat_mode   : %s\n", p3_mode_name(g_sat_mode));
     con_printf("camera     : %s  PID=0x%02X VER=0x%02X  sim=%d colorbar=%d\n",
                g_cam.ok ? "OK" : "NOT FOUND", g_cam.pid, g_cam.ver, g_cam.sim, g_cam.colorbar);
-    con_printf("frames     : ok=%lu bad=%lu timeout=%lu last_read=%lums\n",
-               (unsigned long)g_cam.frames_ok, (unsigned long)g_cam.frames_bad, (unsigned long)g_cam.timeouts, (unsigned long)g_cam.last_read_ms);
+    con_printf("frames     : ok=%lu bad=%lu timeout=%lu rejected=%lu lines=%lu last_read=%lums\n",
+               (unsigned long)g_cam.frames_ok, (unsigned long)g_cam.frames_bad, (unsigned long)g_cam.timeouts, (unsigned long)g_cam.rejected, (unsigned long)g_cam.last_lines, (unsigned long)g_cam.last_read_ms);
+    { uint16_t ln; int st = cam_debug_state(&ln);
+      con_printf("cam_state  : %d lines_now=%u href_pin=%lu vsync_pin=%lu\n", st, ln,
+                 (unsigned long)PIN_RD(HREF_PORT, HREF_PIN), (unsigned long)PIN_RD(VSYNC_PORT, VSYNC_PIN)); }
     con_printf("vsync      : total=%lu seen=%lu missed=%lu\n",
                (unsigned long)g_vsync_count, (unsigned long)g_meas.vsync_seen, (unsigned long)g_meas.vsync_missed);
     con_printf("link rx    : bytes=%lu frames=%u crc_err=%u len_err=%u overflow=%lu\n",

@@ -21,7 +21,7 @@ static void help(void)
         "pass on|off       pretend ground BEACON/LOS (test downlink without ground)\r\n"
         "nuc snap|fire|bar on|bar off   command to Nucleo camera\r\n"
         "ping nuc|gnd      round trip test (Nucleo link / radio)\r\n"
-        "hc12 at           HC-12 AT test (SET low, send AT, expect OK)\r\n"
+        "hc12 at|AT+xx     HC-12 AT test: AT, or AT+RX / AT+P8.. (show reply)\r\n"
         "wdt stop          stop kicking the PL watchdog (expires in 0.5 s)\r\n"
         "cal A|B|C         save current turntable angle as fire site A/B/C\r\n"
         "photos            list stored photos\r\n"
@@ -36,14 +36,15 @@ static void help(void)
 
 static void print_tasks(void)
 {
-    const char *names[] = { "RadioRx", "NucRx", "Alert", "Supervisor", "Analysis", "Tc", "EpsRx", "Tm", "Downlink", "Cli" };
-    unsigned i;
-    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        TaskHandle_t h = xTaskGetHandle(names[i]);
+    /* xTaskGetHandle("Supervisor")는 이름(10자)이 configMAX_TASK_NAME_LEN(10)에 걸려 assert로 멈춤 → 저장된 handle 사용 */
+    int tn;
+    for (tn = TN_RADIO; tn <= TN_TM; tn++) {
+        TaskHandle_t h = g_task[tn];
+        if (!h) continue;
 #if INCLUDE_uxTaskGetStackHighWaterMark
-        zprintf("  %-10s stack_free=%lu words\r\n", names[i], h ? (unsigned long)uxTaskGetStackHighWaterMark(h) : 0ul);
+        zprintf("  %-10s stack_free=%lu words\r\n", pcTaskGetName(h), (unsigned long)uxTaskGetStackHighWaterMark(h));
 #else
-        zprintf("  %-10s %s\r\n", names[i], h ? "running (stack check off in BSP)" : "not found");
+        zprintf("  %-10s running (stack check off in BSP)\r\n", pcTaskGetName(h));
 #endif
     }
     zprintf("  heap_free=%lu bytes\r\n", (unsigned long)xPortGetFreeHeapSize());
@@ -89,24 +90,29 @@ static void print_trace(void)
     }
 }
 
-static void hc12_at(void)
+/* 'hc12 at' = AT 응답 확인, 'hc12 AT+RX' 같은 다른 AT 명령도 그대로 보냄 (설정 읽기·출력 바꾸기, 12/12) */
+static void hc12_at(const char *cmd)
 {
-    uint8_t c;
-    char resp[24];
-    int n = 0;
-    TickType_t end;
-    LOGI("HC12_AT_TEST SET=LOW, sending 'AT' (radio paused)");
+    char resp[sizeof(g_at_buf)];
+    int i;
+    if (!cmd || !strcmp(cmd, "at")) cmd = "AT";
+    LOGI("HC12_AT_TEST SET=LOW, sending '%s' (radio paused)", cmd);
+    radio_lock_test(1);                                    /* 시험 중에는 다른 task의 무선 송신을 막음 */
+    g_at_pause_hb = 1;                                     /* 1초 HB(timer)는 잠금을 안 거치므로 따로 멈춤: 안 하면 AT 명령에 섞여 ERROR */
     hc12_set_pin(0);
     vTaskDelay(pdMS_TO_TICKS(80));
-    xStreamBufferReset(g_link[LINK_HC12].rx_sb);
-    uartlite_isr_write(UART_HC12_BASE, (const uint8_t *)"AT", 2);
-    end = xTaskGetTickCount() + pdMS_TO_TICKS(500);
-    while (xTaskGetTickCount() < end && n < (int)sizeof(resp) - 1) {
-        if (xStreamBufferReceive(g_link[LINK_HC12].rx_sb, &c, 1, pdMS_TO_TICKS(50)) == 1 && c >= 32) resp[n++] = (char)c;
-    }
-    resp[n] = 0;
+    /* 수신 stream buffer는 RadioRx task만 읽어야 함 (둘이 읽으면 configASSERT로 멈춤) → RadioRx가 응답을 g_at_buf에 모아 줌 */
+    g_at_len = 0;
+    g_at_mode = 1;
+    uartlite_isr_write(UART_HC12_BASE, (const uint8_t *)cmd, (uint32_t)strlen(cmd));
+    for (i = 0; i < 8; i++) { vTaskDelay(pdMS_TO_TICKS(100)); alive_self(); }
+    g_at_mode = 0;
+    memcpy(resp, g_at_buf, g_at_len);
+    resp[g_at_len] = 0;
     hc12_set_pin(1);
-    vTaskDelay(pdMS_TO_TICKS(80));
+    vTaskDelay(pdMS_TO_TICKS(80));                         /* SET을 올린 뒤 모듈이 평상 모드로 돌아올 시간 */
+    g_at_pause_hb = 0;
+    radio_lock_test(0);
     if (strstr(resp, "OK")) LOGI("HC12_AT_OK reply='%s' (module + wiring JE1/JE2/JE3 good)", resp);
     else LOGE("HC12_AT_FAIL reply='%s' (check VCC 3V3, GND, JE1->RXD, JE2<-TXD, JE3->SET; module baud must be 9600) -> E-RADIO-AT", resp);
 }
@@ -138,7 +144,7 @@ static void exec(char *l)
         link_send(strcmp(b, "nuc") ? LINK_HC12 : LINK_NUC, P3_T_PING, p, 4);
         LOGI("PING sent to %s", b);
     }
-    else if (!strcmp(a, "hc12")) hc12_at();
+    else if (!strcmp(a, "hc12")) hc12_at(b);
     else if (!strcmp(a, "wdt") && b && !strcmp(b, "stop")) { LOGW("WDT_STOP: kicking stopped via fault inject"); g_sat.fault_inject = 1; }
     else if (!strcmp(a, "cal") && b && b[0] >= 'A' && b[0] <= 'C') {
         g_sat.site_deg[b[0] - 'A'] = app_orbit_deg();

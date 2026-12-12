@@ -118,8 +118,11 @@ void app_test_race(int n)
         int before, after;
         s_race_val = PHOTO_SLOTS;
         before = (g_sat.features & P3_FEAT_COUNT_SEM) ? (int)uxSemaphoreGetCount(s_race_cs) : s_race_val;
+        /* 둘 다 만든 뒤에 출발: Cli(우선순위 1)가 RaceA(2)를 만들면 RaceA가 바로 끝까지 돌아 RaceB와 겹치지 않음 (12/12) */
+        vTaskSuspendAll();
         xTaskCreate(race_worker, "RaceA", 512, (void *)(intptr_t)-1, 2, NULL);
         xTaskCreate(race_worker, "RaceB", 512, (void *)(intptr_t)1, 2, NULL);
+        xTaskResumeAll();
         xSemaphoreTake(s_race_done, pdMS_TO_TICKS(20000));
         xSemaphoreTake(s_race_done, pdMS_TO_TICKS(20000));
         after = (g_sat.features & P3_FEAT_COUNT_SEM) ? (int)uxSemaphoreGetCount(s_race_cs) : s_race_val;

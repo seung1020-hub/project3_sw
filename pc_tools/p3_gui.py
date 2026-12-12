@@ -44,14 +44,37 @@ def rgb332(v):
     return r | (r >> 3), g | (g >> 3), b | (b >> 2)
 
 
-def photo_image(data, zoom):
+def _png(w, h, rgb):
     import zlib, struct
+    raw = b"".join(b"\x00" + bytes(rgb[y * w * 3:(y + 1) * w * 3]) for y in range(h))
+    def ch(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+
+
+def _smooth(rgb, zoom):
+    """32x24를 zoom배로 쌍선형 보간 확대 (네모 블록 대신 부드럽게, 12/12)"""
+    ow, oh = W * zoom, H * zoom
+    out = bytearray(ow * oh * 3)
+    def px(x, y, c): return rgb[(y * W + x) * 3 + c]
+    for Y in range(oh):
+        fy = max(0.0, min(H - 1.0, (Y + 0.5) / zoom - 0.5)); y0 = int(fy); y1 = min(H - 1, y0 + 1); ty = fy - y0
+        for X in range(ow):
+            fx = max(0.0, min(W - 1.0, (X + 0.5) / zoom - 0.5)); x0 = int(fx); x1 = min(W - 1, x0 + 1); tx = fx - x0
+            o = (Y * ow + X) * 3
+            for c in range(3):
+                top = px(x0, y0, c) * (1 - tx) + px(x1, y0, c) * tx
+                bot = px(x0, y1, c) * (1 - tx) + px(x1, y1, c) * tx
+                out[o + c] = int(top * (1 - ty) + bot * ty + 0.5)
+    return ow, oh, out
+
+
+def photo_image(data, zoom):
+    """반환: (원본 32x24 PNG - 저장용, 화면용 PhotoImage - 부드럽게 확대)"""
     rgb = []
     for v in data: rgb.extend(rgb332(v))
-    raw = b"".join(b"\x00" + bytes(rgb[y * W * 3:(y + 1) * W * 3]) for y in range(H))
-    def ch(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-    png = b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
-    return png, tk.PhotoImage(data=base64.b64encode(png)).zoom(zoom)
+    png = _png(W, H, rgb)
+    ow, oh, big = _smooth(rgb, zoom)
+    return png, tk.PhotoImage(data=base64.b64encode(_png(ow, oh, big)))
 
 
 class Link(threading.Thread):
@@ -242,7 +265,19 @@ class Gui:
         r = self.photos.feed(s)
         if r:
             status, img, pid = r
-            if img is not None:
+            if img is not None and img[:2] == bytes([0xFF, 0xD8]):      # 12/12: 160x120 JPEG (Zybo가 압축)
+                stamp = datetime.datetime.now().strftime("%H%M%S")
+                with open(os.path.join(PHOTO_DIR, "gui_photo%s_%s.jpg" % (pid, stamp)), "wb") as f: f.write(img)
+                try:
+                    from PIL import Image, ImageTk
+                    import io
+                    im = Image.open(io.BytesIO(img)).convert("RGB").resize((W * 6, H * 6), Image.LANCZOS)
+                    pi = ImageTk.PhotoImage(im)
+                    self.img_refs["last"] = pi; self.ph.config(image=pi, text="", width=W * 6, height=H * 6)
+                    self.log("사진 %s 도착 (%s)" % (pid, status), "ok")
+                except Exception as e:
+                    self.log("사진 %s JPEG 표시 실패: %s (pip install pillow)" % (pid, e), "safe")
+            elif img is not None:
                 png, pi = photo_image(img, 6)
                 with open(os.path.join(PHOTO_DIR, "gui_photo%s_%s.png" % (pid, datetime.datetime.now().strftime("%H%M%S"))), "wb") as f: f.write(png)
                 self.img_refs["last"] = pi; self.ph.config(image=pi, text="", width=W * 6, height=H * 6)
