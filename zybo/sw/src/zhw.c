@@ -166,7 +166,9 @@ static SemaphoreHandle_t radio_lock(TickType_t wait)
 void radio_lock_test(int take)
 {
     static SemaphoreHandle_t held;
-    if (take) held = radio_lock(portMAX_DELAY);
+    /* 0.1초씩 기다리며 살아 있음 표시: Alert가 ACK를 기다리며 잠금을 ~1.3 s 쥐고 있으면 'hc12 at'(Cli)가 PL watchdog에 걸려 SAFE (12/12) */
+    /* 지역 변수로 기다림: held에 바로 넣으면 기다리는 task가 NULL로 덮어써서 잠금을 쥔 task가 반납 못 함 (inv 시험에서 assert) */
+    if (take) { SemaphoreHandle_t s; while ((s = radio_lock(pdMS_TO_TICKS(100))) == NULL) alive_self(); held = s; }
     else if (held) { xSemaphoreGive(held); held = NULL; }
 }
 void radio_send_plain(uint8_t type, const uint8_t *p, uint8_t len)

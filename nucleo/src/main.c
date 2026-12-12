@@ -37,9 +37,11 @@ int main(void)
     hw_init();
     delay_ms(50);
     g_run_mode = btn_pressed() ? RUN_SUPERLOOP : RUN_RTOS;
+    /* selftest를 mutex 생성(log_init, link_init)보다 먼저: FreeRTOS는 스케줄러 시작 전에 객체를 만들면
+       BASEPRI로 우선순위 5~15 인터럽트를 막음 → TIM2(millis) 멈춤 → 카메라가 응답하면 cam_init의 delay_ms에서 영원히 멈춤 (12/12) */
+    selftest();
     log_init();
     link_init();
-    selftest();
     if (g_run_mode == RUN_RTOS) app_rtos_start();
     else app_superloop_run();
     for (;;) { }

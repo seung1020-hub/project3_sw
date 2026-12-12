@@ -117,9 +117,9 @@ static void capture_task(void *arg)
         }
         ulTaskNotifyTake(pdTRUE, 0);                 /* 남은 알림 비우기 */
         cam_arm();
-        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(400)) == 0) {
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(600)) == 0) {   /* 실제 카메라 ~6 fps: 다음 VSYNC + 한 프레임 = 최대 ~330 ms */
             g_cam.timeouts++;
-            LOGE("CAM_VSYNC_TIMEOUT no frame in 400ms (check VSYNC=PA0, WEN=PA4, WRST=PB12) -> E-NUC-CAM3");
+            LOGE("CAM_VSYNC_TIMEOUT no frame in 600ms (check VSYNC=PA0, WEN=PA4, WRST=PB12) -> E-NUC-CAM3");
             continue;
         }
         xTaskNotifyGive(s_process);
@@ -249,9 +249,9 @@ void app_rtos_start(void)
     configASSERT(s_outq && s_ev && s_rx_sb);
     link_hw_set_rtos(s_rx_sb);
 
-    xTaskCreate(link_rx_task, "LinkRx",  160, NULL, 5, NULL);
-    xTaskCreate(capture_task, "Capture", 128, NULL, 4, &s_capture);
-    xTaskCreate(report_task,  "Report",  160, NULL, 3, NULL);
+    xTaskCreate(link_rx_task, "LinkRx",  384, NULL, 5, NULL);   /* 160: Zybo 데이터 받자마자 STACK_OVERFLOW (12/11 안재원) */
+    xTaskCreate(capture_task, "Capture", 256, NULL, 4, &s_capture);   /* 128: LOGE(vsnprintf) 한 번에 STACK_OVERFLOW (12/12) */
+    xTaskCreate(report_task,  "Report",  256, NULL, 3, NULL);   /* 160 -> 256 (12/11 안재원) */
     xTaskCreate(process_task, "Process", 256, NULL, 2, &s_process);
     xTaskCreate(cli_task,     "Cli",     256, NULL, 1, NULL);
 

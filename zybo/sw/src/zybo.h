@@ -184,7 +184,8 @@ extern EventGroupHandle_t g_ev;
 void alive(EventBits_t bit, int taskno);
 void alive_self(void);                    /* 현재 task의 살아 있음 표시 (긴 대기 중에 씀) */
 extern volatile uint8_t g_at_mode;        /* hc12 at 시험 중: RadioRx가 받은 글자를 g_at_buf로 */
-extern char g_at_buf[24];
+extern char g_at_buf[64];
+extern volatile uint8_t g_at_pause_hb;   /* hc12 AT 시험 중 HB 송신 멈춤 */
 extern volatile uint8_t g_at_len;
 
 typedef struct {

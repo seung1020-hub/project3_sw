@@ -26,7 +26,8 @@ QueueHandle_t g_alert_q, g_power_mbox;
 EventGroupHandle_t g_ev;
 TaskHandle_t g_task[16];
 volatile uint8_t g_at_mode;
-char g_at_buf[24];
+char g_at_buf[64];
+volatile uint8_t g_at_pause_hb;
 volatile uint8_t g_at_len;
 ana_param_t g_ana = { 1, 3, 12, 1, 300, 1500 };
 
@@ -680,6 +681,7 @@ static void sat_hb_cb(TimerHandle_t t)
     p[0] = P3_BOARD_ZYBO; p[1] = g_sat.mode;
     p3_put_u16(&p[2], (uint16_t)(ms_now() / 1000));
     p[4] = g_sat.fault_reason;
+    if (g_at_pause_hb) return;                               /* hc12 AT 시험 중 */
     link_send(LINK_HC12, P3_T_HEARTBEAT, p, 5);              /* 결함 중에도 계속 나감 (timer task가 최상위) */
 }
 static void mode_cb(TimerHandle_t t)

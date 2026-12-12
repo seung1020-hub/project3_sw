@@ -19,6 +19,7 @@
 #include <semphr.h>
 #include <timers.h>
 #include <AltSoftSerial.h>
+#include <util/delay.h>
 extern "C" {
 #include "p3_proto.h"
 }
@@ -57,6 +58,39 @@ static void logBegin(const __FlashStringHelper *lv)
   Serial.print(millis());
   Serial.print(F("] "));
 }
+/* p3_type_name()/p3_mode_name()은 switch 테이블(254 B)+문자열이 RAM(.data)에 올라가 Uno RAM이 부족해짐
+   -> 지상국은 플래시(F()) 문자열로 직접 출력 */
+static void printTypeName(uint8_t t)
+{
+  switch (t) {
+  case P3_T_HEARTBEAT:   Serial.print(F("HB")); break;
+  case P3_T_FIRE:        Serial.print(F("FIRE")); break;
+  case P3_T_PHOTO_CHUNK: Serial.print(F("PHOTO_CHUNK")); break;
+  case P3_T_PHOTO_INFO:  Serial.print(F("PHOTO_INFO")); break;
+  case P3_T_MEAS:        Serial.print(F("MEAS")); break;
+  case P3_T_CAND:        Serial.print(F("CAND")); break;
+  case P3_T_ALERT:       Serial.print(F("ALERT")); break;
+  case P3_T_SAT_FAULT:   Serial.print(F("SAT_FAULT")); break;
+  case P3_T_TM:          Serial.print(F("TM")); break;
+  case P3_T_BEACON:      Serial.print(F("BEACON")); break;
+  case P3_T_LOS:         Serial.print(F("LOS")); break;
+  case P3_T_CMD:         Serial.print(F("CMD")); break;
+  case P3_T_POWER:       Serial.print(F("POWER")); break;
+  case P3_T_MODE:        Serial.print(F("MODE")); break;
+  case P3_T_PING:        Serial.print(F("PING")); break;
+  case P3_T_PONG:        Serial.print(F("PONG")); break;
+  case P3_T_ACK:         Serial.print(F("ACK")); break;
+  default:               Serial.print(F("UNKNOWN")); break;
+  }
+}
+static void printModeName(uint8_t m)
+{
+  if (m == P3_MODE_BOOT) Serial.print(F("BOOT"));
+  else if (m == P3_MODE_NOMINAL) Serial.print(F("NOMINAL"));
+  else if (m == P3_MODE_LOWPWR) Serial.print(F("LOWPWR"));
+  else if (m == P3_MODE_SAFE) Serial.print(F("SAFE"));
+  else Serial.print('?');
+}
 static void logEnd() { Serial.println(); xSemaphoreGive(logMutex); }
 static void logLine(const __FlashStringHelper *lv, const __FlashStringHelper *msg) { logBegin(lv); Serial.print(msg); logEnd(); }
 
@@ -89,7 +123,7 @@ static bool radioReliable(uint8_t type, const uint8_t *p, uint8_t len)
     if (xSemaphoreTake(ackSem, pdMS_TO_TICKS(P3_ACK_TIMEOUT_MS)) == pdTRUE) { waitType = 0; acksOk++; return true; }
   }
   waitType = 0; acksFail++;
-  logBegin(F("ERR")); Serial.print(F("RADIO_NO_ACK ")); Serial.print(p3_type_name(type));
+  logBegin(F("ERR")); Serial.print(F("RADIO_NO_ACK ")); printTypeName(type);
   Serial.print(F(" (satellite off? HC-12 wiring/channel?) -> E-RADIO-ACK")); logEnd();
   return false;
 }
@@ -139,7 +173,7 @@ static void handle(const p3_frame_t *f)
     lastSatHb = millis();
     if (f->payload[1] != satMode) {
       satMode = f->payload[1];
-      logBegin(F("INF")); Serial.print(F("SAT_MODE ")); Serial.print(p3_mode_name(satMode)); logEnd();
+      logBegin(F("INF")); Serial.print(F("SAT_MODE ")); printModeName(satMode); logEnd();
       if (satMode == P3_MODE_SAFE) alarm(600, 2500, true);
       else lastFault = 0;
     }
@@ -179,15 +213,18 @@ static void handle(const p3_frame_t *f)
     radioSendSeq(P3_T_PONG, ++txSeq, f->payload, f->len);
     break;
   default:
-    logBegin(F("WRN")); Serial.print(F("RX_UNEXPECTED ")); Serial.print(p3_type_name(f->type)); logEnd();
+    logBegin(F("WRN")); Serial.print(F("RX_UNEXPECTED ")); printTypeName(f->type); logEnd();
   }
 }
 
+static volatile bool rawDump;
 static void RadioTask(void *)
 {
   for (;;) {
     while (radio.available()) {
-      int r = p3_parser_feed(&parser, (uint8_t)radio.read());
+      uint8_t b = (uint8_t)radio.read();
+      if (rawDump) { if (b < 16) Serial.print('0'); Serial.print(b, HEX); Serial.print(' '); }
+      int r = p3_parser_feed(&parser, b);
       if (r == 1) handle(&parser.f);
       else if (r < 0) { crcErr++; logLine(F("WRN"), F("RX_CRC_ERR (radio noise / far away) -> E-LINK-CRC")); }
     }
@@ -196,7 +233,7 @@ static void RadioTask(void *)
 }
 
 /* ---------------- 포토인터럽터 / 버튼 / 콘솔 ---------------- */
-static void passIsr() { BaseType_t w = pdFALSE; edgeMs = millis(); xSemaphoreGiveFromISR(passSem, &w); if (w) taskYIELD(); }
+static void passIsr() { BaseType_t w = pdFALSE; edgeMs = millis(); xSemaphoreGiveFromISR(passSem, &w); if (w) portYIELD_FROM_ISR(); }
 
 static void sendCmdArg(uint8_t code, const __FlashStringHelper *name, uint8_t arg)
 {
@@ -242,11 +279,11 @@ static void console()
     line[lineLen] = 0; lineLen = 0;
     if (!strcmp(line, "help")) {
       xSemaphoreTake(logMutex, portMAX_DELAY);
-      Serial.println(F("help status beacon los lapreset clear safe down fault feat XX ping at pol | buttons: D4 clear, D6 safe, A0 photo again"));
+      Serial.println(F("help status beacon los lapreset clear safe down fault feat XX ping at atrx raw pol | buttons: D4 clear, D6 safe, A0 photo again"));
       xSemaphoreGive(logMutex);
     } else if (!strcmp(line, "status")) {
       logBegin(F("INF")); Serial.print(F("STATUS pass=")); Serial.print(inPass); Serial.print(F(" photo_pin=")); Serial.print(digitalRead(PIN_PASS));
-      Serial.print(F(" blocked_level=")); Serial.print(passBlockedLevel); Serial.print(F(" sat_mode=")); Serial.print(satMode == 0xFF ? "?" : p3_mode_name(satMode));
+      Serial.print(F(" blocked_level=")); Serial.print(passBlockedLevel); Serial.print(F(" sat_mode=")); printModeName(satMode);
       Serial.print(F(" rx=")); Serial.print(rxFrames); Serial.print(F(" crc_err=")); Serial.print(crcErr);
       Serial.print(F(" ack_ok=")); Serial.print(acksOk); Serial.print(F(" ack_fail=")); Serial.print(acksFail);
       Serial.print(F(" lap=")); Serial.print(lapMs); Serial.print(F(" pass=")); Serial.print(passMs);
@@ -261,6 +298,17 @@ static void console()
     else if (!strncmp(line, "feat ", 5)) sendCmdArg(P3_CMD_FEATURE_SET, F("FEATURE_SET"), (uint8_t)strtol(line + 5, NULL, 16));
     else if (!strcmp(line, "ping")) { uint8_t p[4]; p3_put_u32(p, millis()); radioSendSeq(P3_T_PING, ++txSeq, p, 4); logLine(F("INF"), F("PING sent")); }
     else if (!strcmp(line, "pol")) { passBlockedLevel = !passBlockedLevel; logLine(F("INF"), F("photointerrupter polarity inverted")); }
+    else if (!strcmp(line, "raw")) { rawDump = !rawDump; Serial.print(F("RAW dump ")); Serial.println(rawDump); }
+    else if (!strcmp(line, "atrx")) {
+      char c; uint32_t t0;
+      digitalWrite(PIN_SET, LOW); vTaskDelay(pdMS_TO_TICKS(80));
+      while (radio.available()) radio.read();
+      radio.print(F("AT+RX"));
+      t0 = millis(); Serial.print(F("AT+RX reply: "));
+      while (millis() - t0 < 600) { if (radio.available()) { c = radio.read(); Serial.print(c >= 32 ? c : ' '); } else vTaskDelay(1); }
+      Serial.println();
+      digitalWrite(PIN_SET, HIGH); vTaskDelay(pdMS_TO_TICKS(80));
+    }
     else if (!strcmp(line, "at")) {
       char resp[12]; uint8_t n = 0; uint32_t t0;
       digitalWrite(PIN_SET, LOW); vTaskDelay(pdMS_TO_TICKS(80));
@@ -279,23 +327,32 @@ static void console()
 static void PassTask(void *)
 {
   uint8_t prevBtn = 0x07;
+  EIFR = bit(INTF0);                                    /* 부팅 중 쌓인 엣지 플래그 제거 */
+  attachInterrupt(digitalPinToInterrupt(PIN_PASS), passIsr, CHANGE);
   for (;;) {
     xSemaphoreTake(passSem, pdMS_TO_TICKS(30));         /* 포토인터럽터 인터럽트 또는 30 ms */
     vTaskDelay(pdMS_TO_TICKS(5));                       /* 떨림 제거 */
-    { uint32_t t; noInterrupts(); t = edgeMs; interrupts(); passEdge(digitalRead(PIN_PASS) == passBlockedLevel, t ? t : millis()); }
+    { /* 디바운스: HC-12 송신 순간 D2가 짧게 튀는 것 무시 -> 같은 값이 80 ms 이상 유지돼야 인정 */
+      static bool cand; static uint32_t candSince, candEdge;
+      bool blk = digitalRead(PIN_PASS) == passBlockedLevel;
+      uint32_t t; noInterrupts(); t = edgeMs; interrupts();
+      if (blk != cand) { cand = blk; candSince = millis(); candEdge = t ? t : candSince; }
+      else if (blk != inPass && millis() - candSince >= 80) passEdge(blk, candEdge);
+    }
 
     uint8_t b = (digitalRead(PIN_BTN1) ? 1 : 0) | (digitalRead(PIN_BTN2) ? 2 : 0) | (digitalRead(PIN_BTN3) ? 4 : 0);
-    uint8_t pressed = prevBtn & ~b;                     /* HIGH → LOW */
-    prevBtn = b;
+    uint8_t pressed = 0;
+    { /* 디바운스 (12/12): HC-12 송신 때 버튼선(D6)이 짧게 LOW로 튀어 SAFE_ENTER가 혼자 나감 -> 같은 값이 60 ms 이상 유지돼야 인정 */
+      static uint8_t bCand = 0x07; static uint32_t bSince;
+      if (b != bCand) { bCand = b; bSince = millis(); }
+      else if (b != prevBtn && millis() - bSince >= 60) { pressed = prevBtn & ~b; prevBtn = b; }   /* HIGH → LOW */
+    }
     if (pressed & 1) sendCmd(P3_CMD_SAFE_CLEAR, F("SAFE_CLEAR (button1)"));
     if (pressed & 2) sendCmd(P3_CMD_SAFE_ENTER, F("SAFE_ENTER (button2)"));
     if (pressed & 4) sendCmd(P3_CMD_DOWNLINK_REQ, F("DOWNLINK_REQ (button3)"));
     console();
   }
 }
-
-/* setup()은 FreeRTOS 시작 전: 라이브러리가 delay()를 vTaskDelay()로 바꾸므로 여기서 쓰면 setup이 꼬임 → 바쁜 대기 */
-static void bootWait(uint16_t ms) { while (ms--) delayMicroseconds(1000); }
 
 void setup()
 {
@@ -315,6 +372,9 @@ void setup()
   Serial.println(F(" HC-12 D8/D9 9600 | photointerrupter D2 | type help"));
   Serial.println(F("=========================================="));
 
+  /* 힙 여유 확보: 라이브러리 기본 힙 끝(RAMEND-128)이면 Idle/Timer 태스크 생성 때 malloc이 아슬아슬하게 실패할 수 있음.
+     스케줄러 시작 뒤 main 스택은 안 쓰이므로 setup/스케줄러 시작 중 필요한 깊이(~60 B)만 남김. */
+  { extern char *__malloc_heap_end; __malloc_heap_end = (char *)(RAMEND - 96); }
   txMutex = xSemaphoreCreateMutex();
   logMutex = xSemaphoreCreateMutex();
   ackSem = xSemaphoreCreateBinary();
@@ -323,17 +383,30 @@ void setup()
   satTimer = xTimerCreate("sat", pdMS_TO_TICKS(1000), pdTRUE, NULL, satWatch);
   if (!txMutex || !logMutex || !ackSem || !passSem || !buzTimer || !satTimer) { Serial.println(F("[GND][ERR] OUT_OF_RAM creating objects -> E-UNO-RAM")); for (;;); }
   xTimerStart(satTimer, 0);
-  attachInterrupt(digitalPinToInterrupt(PIN_PASS), passIsr, CHANGE);
+  /* attachInterrupt는 PassTask 시작 시 수행: 스케줄러 시작 전에 ISR이 yield하면 리셋 루프 */
 
   if (xTaskCreate(RadioTask, "Radio", 180, NULL, 2, NULL) != pdPASS ||
       xTaskCreate(PassTask, "Pass", 220, NULL, 2, NULL) != pdPASS) {
     Serial.println(F("[GND][ERR] OUT_OF_RAM creating tasks -> E-UNO-RAM")); for (;;);
   }
   /* 부팅 점검: RGB 순서대로, 부저 짧게 */
-  rgb(1, 0, 0); bootWait(150); rgb(0, 1, 0); bootWait(150); rgb(0, 0, 1); bootWait(150); rgb(0, 0, 0);
+  /* 스케줄러 시작 전이라 delay()(=vTaskDelay)를 쓰면 멈춤 -> busy-wait 사용 */
+  rgb(1, 0, 0); _delay_ms(150); rgb(0, 1, 0); _delay_ms(150); rgb(0, 0, 1); _delay_ms(150); rgb(0, 0, 0);
   tone(PIN_BUZ, 1500, 80);
   Serial.print(F("[GND][INF][t=")); Serial.print(millis()); Serial.print(F("] SELFTEST photointerrupter_pin=")); Serial.print(digitalRead(PIN_PASS));
   Serial.print(F(" (block it: value must change) free_ram~")); Serial.println(freeRam());
 }
 
 void loop() { }   /* FreeRTOS idle task에서 호출됨 — 사용 안 함 */
+
+/* ---- 12/12: 스택 넘침·malloc 실패를 시리얼로 알림 (라이브러리 기본은 D13 LED만 깜빡임) ---- */
+extern "C" void vApplicationStackOverflowHook(TaskHandle_t, char *name)
+{
+  Serial.print(F("\n[GND][ERR] STACK_OVERFLOW task=")); Serial.println(name); Serial.flush();
+  for (;;) { }
+}
+extern "C" void vApplicationMallocFailedHook(void)
+{
+  Serial.println(F("\n[GND][ERR] MALLOC_FAILED")); Serial.flush();
+  for (;;) { }
+}
