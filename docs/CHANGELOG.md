@@ -36,7 +36,48 @@ Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. �
 
 무대 Uno (12/12): 회전판 시험(`tools/motor_test`, 모터 2개 시험)에서 정한 것을 `uno_testbed`에 합침 — **모터 2개**(ENB D6, IN3 D12, IN4 D13, 같은 PWM), **킥 스타트 800 ms**, 최소 PWM(`min`, `find`), 자동 부스트(`boost on`), 방향(`dir f|r`), 산불 시나리오 5 = **랜덤**(켤 때 기본, `fire N`초마다). 켜도 모터는 멈춰 있음(`speed N`으로 시작). 배선은 `uno_testbed/WIRING.md`.
 
-남은 것: Nucleo가 Zybo 신호를 못 받으면 SAFE에서 계속 촬영을 멈춤 → JD1→D2 선 접촉 확인 필요(`ping nuc` 응답 없음). 지상국 새 hex로 `ping gnd`·경보 ACK·사진 다운링크 확인.
+남은 것: Nucleo가 Zybo 신호를 못 받으면 SAFE에서 계속 촬영을 멈춤 → JD1→D2 선 접촉 확인 필요(`ping nuc` 응답 없음). 지상국 새 hex로 `ping gnd`·경보 ACK·사진 다운링크 확인. → 12/12에 모두 확인
+
+### 보드 시험 (12/12) — 4대 연결, 실제 카메라
+
+확인됨: 보드 4대 모든 링크 양방향(Zybo↔Nucleo `ping nuc` 1~4 ms, Zybo↔EPS, 위성↔지상국 무선 PING 95 ms·CRC 0), 실제 카메라(OV7670 컬러바 8색), 산불 1차·2차 판단 → 경보 → 지상국 ACK(평균 99 ms), 위성→지상국 사진(고화질 JPEG, 아래).
+배선에서 찾은 것: 지상국 HC-12 전원 접촉 불량(위성→지상국만 CRC 오류), Zybo JD1→Nucleo D2 선, 지상국 HC-12 VCC/GND는 빵판 말고 Uno 핀에 바로. USB 허브가 가끔 통째로 끊김(Nucleo 리셋 → 위성 SAFE).
+
+시험에서 찾아 고친 버그
+
+| # | 보드 | 증상 | 원인 | 수정 |
+|---|---|---|---|---|
+| 7 | Nucleo | 카메라를 꽂으면 SELFTEST 직후 멈춤 | 스케줄러 시작 전 mutex 생성 → BASEPRI로 TIM2(millis) 막힘 → `cam_init`의 `delay_ms` 무한 대기 (카메라 없을 땐 안 탐) | `selftest()`를 `log_init`·`link_init`보다 먼저 |
+| 8 | Nucleo | 프레임 타임아웃 로그를 찍는 순간 `STACK_OVERFLOW Capture` | Capture 스택 128 words | 256 words, 프레임 대기 400→600 ms |
+| 9 | Nucleo | 사진 대부분이 이전 프레임, 컬러바가 한두 줄만 | VSYNC 선 잡음(초당 ~100번, 실제 7.5번) → FIFO 쓰기가 몇 줄 만에 끝남 | 보드로 검증된 FireCamera 방식: 160x120 레지스터, VSYNC 양쪽 에지 + **HREF(PB8) 줄 수가 120일 때만** 받음, 보호 줄 2줄, RRST 클럭 여러 번 |
+| 10 | Nucleo | 한 번 걸러 프레임 타임아웃 | FIFO를 다 읽은 뒤 상태를 무조건 IDLE로 덮어 그사이 걸어 둔 다음 촬영이 지워짐 (원래 코드) | DONE일 때만 IDLE |
+| 11 | Zybo | `tasks` 명령에 `Assert failed tasks.c` | `xTaskGetHandle("Supervisor")` 이름 10자 > 한도 | 저장된 handle 사용 |
+| 12 | Zybo | `hc12 at` 중 watchdog SAFE / AT 응답 ERROR | 무선 잠금 무한 대기, 1초 HB가 AT 명령에 섞임 | 0.1 s씩 기다리며 alive, 시험 중 HB 멈춤. `hc12 AT+RX`처럼 아무 AT 명령 가능 |
+| 13 | Zybo | SAFE 해제 0.5 s 뒤 다시 SAFE | task를 먼저 깨우면 Downlink가 아직 SAFE인 것을 보고 다시 멈춤 | 모드를 먼저 바꾸고 깨움 |
+| 14 | Zybo | `race` 시험이 보호 없이도 늘 OK | Cli(1)가 RaceA(2)를 만들면 끝까지 돌아 RaceB와 겹치지 않음 | 둘 다 만든 뒤 출발 |
+| 15 | 지상국 | 받은 hex(다른 PC 빌드)가 SELFTEST 뒤 멈춤 / 위성 재시작 때 `STACK_OVERFLOW IDLE` 1회 | 라이브러리 버전 차이로 보임 (11.1 → 11.3.3에서 다시 빌드하니 정상) | 이 PC에서 다시 빌드, 스택 넘침·malloc 실패를 시리얼로 출력 |
+| 16 | 지상국 | 버튼2(SAFE)가 혼자 눌림 | HC-12 송신 때 D6이 튐 | 버튼 60 ms 디바운스 |
+
+측정 (Zybo, `docs/measurements`에 올릴 값)
+
+| 항목 | 결과 |
+|---|---|
+| task별 CPU (PL trace 30 s) | Analysis 0.3 %, NucRx 0.3 %, 나머지 ~0 → **99.1 % 여유** |
+| 우선순위 역전 `inv 20` (마감 300 ms) | Mutex 평균 177 ms, 놓침 0/20 / Binary semaphore 489 ms, 놓침 20/20 |
+| 공유 값 꼬임 `race 10` | Counting semaphore 0/10 / 보호 없는 정수 5/10 |
+| 고장 감지 `fault` | 470~529 ms (watchdog 0.5 s), 지상국 알림까지 431~512 ms, 해제 10 ms |
+| 산불 경보 지연 `fire` | 평균 99 ms (5/5, 재전송 0) |
+
+기능 변경 (12/12)
+
+| 보드 | 변경 전 | 변경 후 | 이유 |
+|---|---|---|---|
+| Nucleo | 320x240, 가운데 1픽셀로 32x24 | **160x120**(FireCamera 레지스터, `cam qvga`로 320x240 가능), 칸 평균으로 32x24 | 컬러바 정상, 7.5 fps, 읽기 53→29 ms |
+| Nucleo→Zybo→지상국 | 사진 32x24 RGB332(768 B), 조각마다 ACK (약 220 B/s) | 산불 확정 뒤 Zybo가 **160x120 원본을 요청**(`FULL_PHOTO`, 115200 bps 4.8 s) → **Zybo가 JPEG 압축**(`zjpeg.c`, q=10, 39 ms) → 무선은 JPEG 본문만(~550 B, 머리 607 B는 PC가 다시 만듦) → **조각을 연달아 보내고 PHOTO_END/NACK으로 빠진 것만 다시** | 패스 약 6초 안에 사람이 알아볼 사진. 시험: 554 B를 **0.89 s**, 빠진 조각 0. 압축을 Zybo가 맡음(처리 성능 분배) |
+| 지상국 | 부저 | `buz 0|1|2` (기본 0 끔) | 시험 중 소음 |
+| PC | GUI 사진 네모 확대 | JPEG 표시·저장, 32x24는 부드럽게 확대 | |
+
+남은 것: 노출(OV7670 AEC 목표 `reg w 24/25/26`)은 어두운 무대에서 다시 맞춤. 지상국 Uno RAM 여유가 적음(부팅 후 ~460 B, Pass 스택 여유 35 B) → 지상국에 기능 추가 시 주의. USB 허브 점검. `project3_sw_boards`(다른 PC 묶음)에는 Nucleo 카메라 수정까지만 반영됨.
 
 기능 변경 (최종 시스템에도 그대로 들어감)
 
