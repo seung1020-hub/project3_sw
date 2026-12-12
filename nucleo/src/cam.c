@@ -247,7 +247,11 @@ int cam_read_frame(frame_result_t *res)
     uint32_t x, y, t0 = millis();
     uint8_t hi, lo, r, g, b;
     const uint32_t sw = g_cam.src_w, sh = g_cam.src_h, cell = sw / P3_PHOTO_W;   /* 320→10, 160→5 */
+    /* 칸 평균 (12/12): 가운데 1픽셀만 뽑으면 잡음·계단이 심함 → 칸 안 픽셀 평균. 한 칸 줄(5 또는 10줄)씩 더함 */
+    static uint16_t s_sr[P3_PHOTO_W], s_sg[P3_PHOTO_W], s_sb[P3_PHOTO_W];
+    const uint32_t npix = cell * cell;
     memset(s_redmap, 0, sizeof(s_redmap));
+    memset(s_sr, 0, sizeof(s_sr)); memset(s_sg, 0, sizeof(s_sg)); memset(s_sb, 0, sizeof(s_sb));
     res->red_sum = 0; res->red_max = 0;
 
     /* 읽기 포인터 리셋: RRST LOW 동안 클럭 여러 번 (FireCamera: 8번) */
@@ -269,13 +273,20 @@ int cam_read_frame(frame_result_t *res)
             g = (uint8_t)(((hi & 0x07) << 5) | ((lo & 0xE0) >> 3));
             b = (uint8_t)((lo & 0x1F) << 3);
             {
-                uint32_t idx = by * P3_PHOTO_W + x / cell;
+                uint32_t bx = x / cell, idx = by * P3_PHOTO_W + bx;
                 if (is_red(r, g, b)) {
                     s_redmap[idx] = 1;
                     res->red_sum += r;
                     if (r > res->red_max) res->red_max = r;
                 }
-                if (ry == cell / 2 && (x % cell) == cell / 2) res->img[idx] = to_rgb332(r, g, b);
+                s_sr[bx] += r; s_sg[bx] += g; s_sb[bx] += b;
+            }
+        }
+        if (ry == cell - 1) {                                  /* 칸 줄 끝: 평균 → RGB332 (반올림) */
+            for (x = 0; x < P3_PHOTO_W; x++) {
+                uint32_t ar = s_sr[x] / npix + 16, ag = s_sg[x] / npix + 16, ab = s_sb[x] / npix + 32;
+                res->img[by * P3_PHOTO_W + x] = to_rgb332((uint8_t)(ar > 255 ? 255 : ar), (uint8_t)(ag > 255 ? 255 : ag), (uint8_t)(ab > 255 ? 255 : ab));
+                s_sr[x] = s_sg[x] = s_sb[x] = 0;
             }
         }
     }
