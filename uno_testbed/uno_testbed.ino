@@ -7,6 +7,7 @@
  * ENA 점퍼 제거. LED마다 330옴 직렬 저항. 배선과 전원은 README.txt 참고.
  * 모터 정격과 실제 공급 전압을 확인한 뒤 시험할 것. PWM은 전압 보호 기능이 아님.
  * USB 시리얼 115200 bps, 줄바꿈 전송. 예: sun on / sun off / speed 100 / stop
+ * 12/12 추가: 포토인터럽터로 한 바퀴 주기(AOS 간격)와 패스 시간 계산 ("[PHOTO] AOS lap=… / LOS pass=…", status, lapreset).
  */
 #include <Arduino_FreeRTOS.h>
 #include <Arduino.h>
@@ -30,6 +31,9 @@ static QueueHandle_t motorQ, sunQ, fireQ;
 static volatile uint8_t motorPwm = 0, sunOn = 0;   // status용, 각각 1바이트
 static uint8_t scenario = 0;                      // ConsoleTask에서만 갱신
 static uint8_t stableButton, diffCount;
+// 한 바퀴·패스 시간 (ConsoleTask에서만 갱신). AOS = 가려지기 시작, LOS = 풀림
+static uint32_t aosMs, lapMs, lapSum;
+static uint16_t passMs, lapCount;
 
 // 태양 LED 4개의 출력은 여기서만 바꾼다.
 static void sun(bool on) {
@@ -143,7 +147,9 @@ static int parsePwm(const char *s) {
 static void statusLine() {
   Serial.print(F("PWM=")); Serial.print(motorPwm);
   Serial.print(F(" SUN=")); Serial.print(sunOn ? F("ON") : F("OFF"));
-  Serial.print(F(" FIRE=")); Serial.println(scenario);
+  Serial.print(F(" FIRE=")); Serial.print(scenario);
+  Serial.print(F(" LAP=")); Serial.print(lapMs); Serial.print(F("ms PASS=")); Serial.print(passMs);
+  Serial.print(F("ms AVG=")); Serial.print(lapCount ? lapSum / lapCount : 0); Serial.print(F("ms N=")); Serial.println(lapCount);
 }
 
 static void handleLine(const char *s) {
@@ -151,6 +157,7 @@ static void handleLine(const char *s) {
     Serial.println(F("sun on | sun off | jog N | run N | speed N | stop | all off | status"));
     Serial.println(F("s 0=off | s 1=A | s 2=B | s 3=C | s 4=ABC | D4 button=next"));
     Serial.println(F("run = motor + sun, stop = motor only, jog = ~300 ms. N=1..255, speed accepts 0."));
+    Serial.println(F("lapreset = clear lap/pass statistics (AOS interval, pass length)"));
     return;
   }
   if (!strcmp(s, "sun on")) requestSun(1);
@@ -163,6 +170,7 @@ static void handleLine(const char *s) {
     requestFire((uint8_t)(s[2] - '0'));
   }
   else if (!strcmp(s, "stop")) requestMotor(0, false);
+  else if (!strcmp(s, "lapreset")) { aosMs = lapMs = lapSum = 0; passMs = lapCount = 0; }
   else if (!strcmp(s, "all off")) {
     requestMotor(0, false);
     requestSun(0);
@@ -186,15 +194,33 @@ static void handleLine(const char *s) {
 }
 
 // 태양 LED가 꺼져 있어도 센서를 확인한다. 상태가 바뀔 때만 한 줄 출력한다.
+// 12/12: 3번(약 45 ms) 연속 같은 값일 때만 인정(떨림 무시). 가려지기 시작(AOS)마다 한 바퀴 주기, 풀릴 때(LOS) 패스 시간.
 static void reportPhotoChange() {
   static bool wasBlocked = false;
+  static uint8_t sameCount;
   const uint8_t level = digitalRead(PIN_PHOTO);
   const bool blocked = level == PHOTO_BLOCKED;
-  if (blocked == wasBlocked) return;
+  if (blocked == wasBlocked) { sameCount = 0; return; }
+  if (++sameCount < 3) return;
+  sameCount = 0;
   wasBlocked = blocked;
-  if (blocked) Serial.print(F("[PHOTO] 포토인터럽터 감지  D2="));
-  else Serial.print(F("[PHOTO] 포토인터럽터 감지 해제  D2="));
-  Serial.println(level);
+  const uint32_t now = millis();
+  if (blocked) {
+    if (aosMs) {
+      lapMs = now - aosMs;                                   // 한 바퀴 = 지난 AOS → 이번 AOS
+      if (lapCount < 1000) { lapSum += lapMs; lapCount++; }
+    }
+    aosMs = now;
+    Serial.print(F("[PHOTO] 포토인터럽터 감지 (AOS)  D2=")); Serial.print(level);
+    if (lapCount) {
+      Serial.print(F("  lap=")); Serial.print(lapMs); Serial.print(F("ms avg="));
+      Serial.print(lapSum / lapCount); Serial.print(F("ms n=")); Serial.println(lapCount);
+    } else Serial.println(F("  lap=- (first)"));
+  } else {
+    if (aosMs) passMs = (uint16_t)min(now - aosMs, 65535UL);  // 패스 = AOS → LOS
+    Serial.print(F("[PHOTO] 포토인터럽터 감지 해제 (LOS)  D2=")); Serial.print(level);
+    Serial.print(F("  pass=")); Serial.print(passMs); Serial.println(F("ms"));
+  }
 }
 
 static void ConsoleTask(void *) {

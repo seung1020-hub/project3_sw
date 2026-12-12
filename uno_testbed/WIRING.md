@@ -75,7 +75,10 @@ D11 ─ 330Ω ── LED C (+)   LED C (−) ── GND
 ```
 
 - 기본값: **가려지면 D2 = HIGH** (`PHOTO_BLOCKED = HIGH`). 가렸을 때 D2가 0이 되는 모듈이면 코드 맨 위 `PHOTO_BLOCKED`를 `LOW`로 바꾸세요.
-- 가려지거나 풀릴 때마다 시리얼에 한 줄씩 나옵니다: `[PHOTO] 포토인터럽터 감지  D2=1` / `[PHOTO] 포토인터럽터 감지 해제  D2=0`.
+- 가려지거나 풀릴 때마다 시리얼에 한 줄씩 나옵니다 (3번 연속 같은 값일 때만, 떨림 무시):
+  - 가려지기 시작 = **AOS**: `[PHOTO] 포토인터럽터 감지 (AOS)  D2=1  lap=40120ms avg=40085ms n=3` (한 바퀴 = 지난 AOS → 이번 AOS)
+  - 풀림 = **LOS**: `[PHOTO] 포토인터럽터 감지 해제 (LOS)  D2=0  pass=3010ms` (패스 = AOS → LOS)
+  - 지상국 Uno도 같은 신호로 `LAP period=… pass=… avg=… n=…`을 계산합니다. 두 값이 같으면 배선 정상
 - 포토인터럽터를 **빼 두면** D2가 풀업으로 HIGH → "가려짐"으로 보여 태양 LED가 꺼집니다. 지상국도 계속 패스 중으로 봅니다 (지상국은 `pol`로 임시 반전 가능).
 
 ## 6. 시나리오 버튼
@@ -103,7 +106,7 @@ D11 ─ 330Ω ── LED C (+)   LED C (−) ── GND
 4. 모터 전원을 켜고 `jog 120` → 약 0.3초만 돌고 멈춤. 방향이 반대면 OUT1·OUT2 바꾸기
 5. `speed 120` → 계속 회전 → `stop`. 원판이 안 움직이면 숫자를 올리기 (예: `speed 180`)
 6. `run 120` → 모터 + 태양 LED 함께 켜짐 (시연 시작) → `all off` (전부 끔)
-7. `status` → `PWM=… SUN=ON|OFF FIRE=…`
+7. `status` → `PWM=… SUN=ON|OFF FIRE=… LAP=… PASS=…`. 회전판을 몇 바퀴 돌리고 `LAP`(한 바퀴)·`PASS`(패스)를 확인. 패스 목표 약 3초(한 바퀴 40초면 깃발 폭 약 27°)
 
 ## 9. 명령
 
@@ -116,7 +119,8 @@ D11 ─ 330Ω ── LED C (+)   LED C (−) ── GND
 | `run N` | 모터 PWM N(1~255) + 태양 LED 켬 (시연 시작) |
 | `stop` | 모터만 멈춤 (태양·산불 LED는 그대로) |
 | `all off` | 모터, 태양, 산불 모두 끔 |
-| `status` | `PWM=… SUN=… FIRE=…` |
+| `status` | `PWM=… SUN=… FIRE=… LAP=…ms PASS=…ms AVG=…ms N=…` |
+| `lapreset` | 한 바퀴·패스 통계 지우기 |
 | `help` | 명령 목록 |
 
 잘못된 숫자(음수, 256 이상, 글자 섞임)는 `ERR PWM`으로 거부해 모터가 엉뚱한 속도로 출발하지 않습니다.
@@ -128,7 +132,7 @@ D11 ─ 330Ω ── LED C (+)   LED C (−) ── GND
 | Motor | 2 | 모터 PWM·방향. `jog`면 300 ms 뒤 자동 정지 | queue(길이 1, Overwrite)에서 명령 받기, 받기 대기 시간으로 jog 타이머 |
 | Sun | 2 | 태양 LED. 켜기 요청 중에는 한 틱(15 ms)마다 D2를 읽어 가려지면 끔 | queue(길이 1, Overwrite) |
 | Fire | 2 | 산불 LED 50 ms마다 밝기 흔들기. 0이면 새 명령까지 잠 | queue(길이 1, Overwrite) |
-| USB | 1 | 시리얼 명령, 버튼(디바운스), 포토인터럽터 변화 출력 | vTaskDelay(1) |
+| USB | 1 | 시리얼 명령, 버튼(디바운스), 포토인터럽터 변화 출력, 한 바퀴·패스 시간 계산 | vTaskDelay(1) |
 
 - 명령은 모두 길이 1 queue에 `xQueueOverwrite`로 넣어 **항상 마지막 명령만** 실행됩니다 (빠르게 여러 번 쳐도 밀리지 않음).
 - RAM: 전역 447 B + task 스택 640 B (Uno 2 KB 중 여유 있음).
