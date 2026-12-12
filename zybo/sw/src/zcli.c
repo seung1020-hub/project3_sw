@@ -25,6 +25,7 @@ static void help(void)
         "wdt stop          stop kicking the PL watchdog (expires in 0.5 s)\r\n"
         "cal A|B|C         save current turntable angle as fire site A/B/C\r\n"
         "photos            list stored photos\r\n"
+        "auto [N]          auto photo every N s (160x120 JPEG, latest one per pass), 0 = off\r\n"
         "feat [hex]        FreeRTOS features on/off for comparison (1 alert_front 2 mutex 4 count_sem 8 pl_wdt 10 suspend, 1F = all)\r\n"
         "ana               2nd check settings | ana on|off | ana <frames> <flicker> <area_min> <area_max> <window_ms>\r\n"
         "trace [clear]     PL hardware trace: run time per task, task switches\r\n"
@@ -149,6 +150,10 @@ static void exec(char *l)
     else if (!strcmp(a, "cal") && b && b[0] >= 'A' && b[0] <= 'C') {
         g_sat.site_deg[b[0] - 'A'] = app_orbit_deg();
         LOGI("CAL site %c = %u deg", b[0], g_sat.site_deg[b[0] - 'A']);
+    }
+    else if (!strcmp(a, "auto")) {                       /* 자동 촬영 간격 (12/12) */
+        if (b) g_auto_photo_sec = (uint8_t)atoi(b);
+        zprintf("auto photo every %us (0 = off)\r\n", g_auto_photo_sec);
     }
     else if (!strcmp(a, "photos")) {
         int i;

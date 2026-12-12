@@ -163,6 +163,7 @@ typedef struct {
     uint8_t  comp[P3_PHOTO_BYTES];/* 압축본 (원본보다 작을 때만 사용) */
     /* 12/12 고화질: 확정 뒤 Nucleo에 160x120 요청 → 다 오면 JPEG → 연달아 보내고 NACK으로 빠진 것만 다시 */
     uint8_t  full_req, full_rx, full_done, jpeg_q, dl_started;
+    uint8_t  is_auto;             /* 1 = 자동 촬영 사진 (산불과 상관없이 N초마다, 최신 1장만) */
     uint16_t full_got, jpeg_hdr;
     uint32_t full_req_ms, full_t0_ms;
     uint8_t  full_mask[(P3_FULL_CHUNKS + 7) / 8];
@@ -206,6 +207,7 @@ typedef struct {
 enum { TMEV_CMD = 1, TMEV_FIRE = 2, TMEV_FAULT = 3 };
 void tm_post(const uint8_t *rec, uint8_t len);
 void app_set_features(uint8_t f);
+extern uint8_t g_auto_photo_sec;  /* 자동 촬영 간격 s (0 = 끔), CLI 'auto N' */
 void app_test_inversion(int n);   /* ztest.c: 우선순위 역전 비교 */
 void app_test_race(int n);        /* ztest.c: 공유 값 꼬임 비교 */
 extern TaskHandle_t g_task[16];   /* task 번호 → handle */

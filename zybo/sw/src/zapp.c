@@ -698,6 +698,11 @@ static void photo_jpeg_if_ready(photo_slot_t *ph, int slot)
     ph->codec = P3_CODEC_JPEG; ph->jpeg_q = (uint8_t)q; ph->packed = 1; ph->dl_started = 0;
     LOGI("PHOTO_JPEG id=%u 160x120 %u B -> %d B (radio %u B, header %u B rebuilt on PC) q=%d in %lums",
          ph->id, P3_FULL_BYTES, n, ph->bytes, ph->jpeg_hdr, q, (unsigned long)(ms_now() - t0));
+    if (ph->is_auto) {                                     /* 자동 사진: 새 것이 준비되면 예전 것을 버림 (최신 1장만) */
+        int k;
+        for (k = 0; k < PHOTO_SLOTS; k++)
+            if (k != slot && g_photo[k].used && g_photo[k].is_auto && g_photo[k].full_done) slot_free(&g_photo[k]);
+    }
 }
 
 static int nack_count(const photo_slot_t *ph, int chunks)
@@ -764,6 +769,36 @@ static void downlink_photo(photo_slot_t *ph)
     LOGW("DOWNLINK_GIVEUP photo=%u after 6 rounds (radio noisy?) -> next pass", ph->id);
 }
 
+/* 자동 촬영 (12/12): 산불과 상관없이 N초마다 Nucleo에 160x120 1장 요청 → JPEG → 최신 1장만 남김 → 패스마다 1장 내려보냄.
+   원본 전송(약 4.8 s) 동안 Nucleo는 촬영을 멈추므로 켜 두면 산불 감지는 거의 쉼 ('auto 0'으로 끔) */
+uint8_t g_auto_photo_sec = 5;
+static uint32_t s_auto_last_ms, s_auto_sent_pass = 0xFFFFFFFFu;
+static uint8_t s_auto_seq;
+
+static void auto_photo_tick(void)
+{
+    int i, s;
+    uint32_t now = ms_now();
+    photo_slot_t *ph;
+    if (!g_auto_photo_sec || !g_sat.nuc_seen || g_sat.mode == P3_MODE_SAFE) return;
+    if (now - s_auto_last_ms < (uint32_t)g_auto_photo_sec * 1000u) return;
+    for (i = 0; i < PHOTO_SLOTS; i++)                      /* 아직 원본이 오는 중이면 기다림 */
+        if (g_photo[i].used && g_photo[i].is_auto && g_photo[i].full_req && !g_photo[i].full_rx && now - g_photo[i].full_req_ms < 8000) return;
+    s_auto_last_ms = now;
+    {
+        uint8_t id = (uint8_t)(200 + (s_auto_seq++ % 50));   /* 200~249: Nucleo 사진 번호와 구분 */
+        uint8_t cp[2] = { P3_CMD_FULL_PHOTO, 0 };
+        s = photo_slot_for(id, 1);
+        if (s < 0) return;                                 /* 칸이 꽉 참 (산불 사진 우선) */
+        ph = &g_photo[s];
+        ph->is_auto = 1; ph->complete = 1; ph->confirmed = 1;
+        ph->full_req = 1; ph->full_req_ms = now;
+        cp[1] = id;
+        link_send(LINK_NUC, P3_T_CMD, cp, 2);
+        LOGI("AUTO_PHOTO_REQ id=%u (every %us)", id, g_auto_photo_sec);
+    }
+}
+
 static void downlink_task(void *a)
 {
     (void)a;
@@ -778,17 +813,21 @@ static void downlink_task(void *a)
             continue;
         }
         for (i = 0; i < PHOTO_SLOTS; i++) photo_jpeg_if_ready(&g_photo[i], i);   /* 패스 전에 미리 압축 */
+        auto_photo_tick();
         if (!(b & EV_PASS) || g_sat.mode == P3_MODE_SAFE) continue;
         for (i = 0; i < PHOTO_SLOTS && !sent; i++) {
             photo_slot_t *ph = &g_photo[i];
             if (!ph->used || !ph->complete || !ph->confirmed) continue;
+            if (ph->is_auto && s_auto_sent_pass == g_sat.pass_start_ms) continue;   /* 자동 사진은 패스마다 1장만 */
             if (ph->full_req && !ph->full_done) {
                 if (ms_now() - ph->full_req_ms < 8000) continue;   /* 고화질 오는 중: 8초까지 기다림 */
+                if (ph->is_auto) { LOGW("AUTO_PHOTO_TIMEOUT id=%u (no 160x120 from Nucleo) -> dropped", ph->id); slot_free(ph); continue; }
                 LOGW("FULL_PHOTO_TIMEOUT id=%u -> send 32x24", ph->id);
                 ph->full_req = 0;
             }
             if (!ph->packed) photo_pack(ph);
             downlink_photo(ph);
+            if (ph->is_auto && !ph->used) s_auto_sent_pass = g_sat.pass_start_ms;
             sent = 1;
         }
         if (!sent) vTaskDelay(pdMS_TO_TICKS(100));            /* 패스 중 보낼 사진이 없으면 쉼 (안 쉬면 CPU 독점 → CLI 등 낮은 task 굶음) */
