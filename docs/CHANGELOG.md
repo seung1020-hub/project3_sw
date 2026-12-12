@@ -28,7 +28,7 @@
 - 무대 Uno 최종 코드 보드 시험, 포토인터럽터를 무대·지상국 Uno에 같이 연결
 - 조도센서 일식 기준값 (EPS `thr`) — 회전 중 일식 구분 미확인
 - 카메라 객체 인식 (학습 필요), 노출 조정, 회전 중 산불 감지
-- Zybo SD 카드 부팅 + 보조배터리 (지금은 PC에서 JTAG로 올려야 하고 전원이 꺼지면 지워짐)
+- Zybo SD 카드 부팅 + 보조배터리: `prebuilt/zybo/sd/BOOT.BIN`과 `zybo/make_sd.bat` 준비됨 (12/12 23:10), 보드에서 SD 부팅은 아직 확인 안 함
 - Nucleo FreeRTOS vs super loop 측정
 - 주의: 지상국 Uno RAM 여유 적음, USB 허브가 가끔 끊김 (Nucleo 리셋 → 위성 SAFE)
 - 자동 촬영(5초마다 사진)은 시험 브랜치 `test/1212-auto-photo`에만 있음 (v1.1에 안 합침)
