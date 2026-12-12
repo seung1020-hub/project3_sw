@@ -34,6 +34,8 @@ Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. �
 | 5 | Zybo | 패스 중 CLI 먹통 + watchdog 만료 | 보낼 사진이 없으면 Downlink task(우선순위 2)가 쉬지 않고 돎 | 보낼 사진이 없으면 0.1 s 대기 |
 | 6 | Uno 3대 | 지상국 `SELFTEST` 안 나오고 명령 안 됨 | Arduino_FreeRTOS 11이 `delay()`를 `vTaskDelay()`로 바꿈 → 스케줄러 시작 전 setup에서 호출 | setup에서는 `bootWait()`(바쁜 대기) |
 
+무대 Uno (12/12): 회전판 시험(`tools/motor_test`, 모터 2개 시험)에서 정한 것을 `uno_testbed`에 합침 — **모터 2개**(ENB D6, IN3 D12, IN4 D13, 같은 PWM), **킥 스타트 800 ms**, 최소 PWM(`min`, `find`), 자동 부스트(`boost on`), 방향(`dir f|r`), 산불 시나리오 5 = **랜덤**(켤 때 기본, `fire N`초마다). 켜도 모터는 멈춰 있음(`speed N`으로 시작). 배선은 `uno_testbed/WIRING.md`.
+
 남은 것: Nucleo가 Zybo 신호를 못 받으면 SAFE에서 계속 촬영을 멈춤 → JD1→D2 선 접촉 확인 필요(`ping nuc` 응답 없음). 지상국 새 hex로 `ping gnd`·경보 ACK·사진 다운링크 확인.
 
 기능 변경 (최종 시스템에도 그대로 들어감)

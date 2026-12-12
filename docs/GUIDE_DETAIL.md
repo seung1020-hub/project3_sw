@@ -146,15 +146,19 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 ### 2.5 테스트베드 Uno
 | Uno | 연결 |
 |---|---|
-| D5 | 모터 드라이버 ENA |
+| D5 | 모터 드라이버 ENA (모터 1) |
 | D7 / D8 | IN1 / IN2 |
+| D6 | 모터 드라이버 ENB (모터 2) — v1.1부터 |
+| D12 / D13 | IN3 / IN4 (모터 2) — v1.1부터 |
 | D9 / D10 / D11 | 산불 LED A / B / C (220 Ω) |
 | D4 | 시나리오 버튼 (반대쪽 GND) |
 | D2 | 포토인터럽터 OUT (지상국 D2와 같은 신호선을 함께 연결) — v1.1부터 |
 | D3 | 태양 LED (220 Ω, 밝은 LED면 트랜지스터 경유) — v1.1부터 |
 | 모터 드라이버 전원 | 별도 전원(배터리/어댑터), GND는 Uno와 공통 |
 
-v1.1 무대 Uno 명령: `lap`(차광판이 다시 가리면 정지, 처음엔 차광판까지), `back`(반대 방향으로 같은 방식), `lapspeed N`, `sun on|off|auto`, `ecl 시작% 길이%`(일식 구간, 기본 50 35), `pol`(포토인터럽터 극성 반전). 지상국 `lapreset`, 패스가 끝날 때마다 `LAP period=… pass=… avg=… n=…` 출력.
+자세한 배선(모터 2개, 산불 LED 공중 배선, 태양 LED 트랜지스터)은 `uno_testbed/WIRING.md`.
+
+v1.1 무대 Uno 명령: `kick N`, `min N`, `find`, `boost on|off`, `dir f|r`, `s 0~5`(5 = 랜덤 산불, 켤 때 기본), `fire N`, `lap`(차광판이 다시 가리면 정지, 처음엔 차광판까지), `back`(반대 방향으로 같은 방식), `lapspeed N`, `sun on|off|auto`, `ecl 시작% 길이%`(일식 구간, 기본 50 35), `pol`(포토인터럽터 극성 반전). 지상국 `lapreset`, 패스가 끝날 때마다 `LAP period=… pass=… avg=… n=…` 출력.
 
 ---
 
