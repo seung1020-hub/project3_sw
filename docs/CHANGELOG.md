@@ -38,7 +38,20 @@ Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. �
 
 남은 것: Nucleo가 Zybo 신호를 못 받으면 SAFE에서 계속 촬영을 멈춤 → JD1→D2 선 접촉 확인 필요(`ping nuc` 응답 없음). 지상국 새 hex로 `ping gnd`·경보 ACK·사진 다운링크 확인. → 12/12에 모두 확인
 
-### 보드 시험 (12/12) — 4대 연결, 실제 카메라
+### 보드 시험 (12/12 18:40~21:05) — 4대 연결, 실제 카메라
+
+시간순 (커밋 시각)
+
+| 시각 | 내용 | 커밋 |
+|---|---|---|
+| 18:43 | 무대 Uno 모터 2개 버전 (이후 21:05에 팀 최종 코드로 바뀜) | 5568c3e |
+| 18:50~19:45 | 보드 4대 연결, 업로드, 링크 점검 (HC-12 한쪽 방향 CRC 오류 → 지상국 HC-12 전원 접촉 불량, Zybo JD1→Nucleo D2 선) | |
+| 20:08 | Zybo·Nucleo·지상국 버그 수정 (#7, #8, #11, #12, #14~#16), Zybo 성능 측정 | 212832f |
+| 20:34 | 카메라 FireCamera 방식(#9, #10), Zybo SAFE 해제 순서(#13), 지상국 부저 끔 | f5e07b4 |
+| 20:40 | 32x24 칸 평균, GUI 부드러운 확대 | ae92914 |
+| 20:57 | 고화질 사진 (160x120 → Zybo JPEG → 연달아 보내기 + NACK), 보드에서 0.89 s 확인 | 9d53d90 |
+| 21:01 | 이 CHANGELOG | 80c3fd5 |
+| 21:05 | 무대 Uno를 팀 최종 코드로 교체 (아래) | |
 
 확인됨: 보드 4대 모든 링크 양방향(Zybo↔Nucleo `ping nuc` 1~4 ms, Zybo↔EPS, 위성↔지상국 무선 PING 95 ms·CRC 0), 실제 카메라(OV7670 컬러바 8색), 산불 1차·2차 판단 → 경보 → 지상국 ACK(평균 99 ms), 위성→지상국 사진(고화질 JPEG, 아래).
 배선에서 찾은 것: 지상국 HC-12 전원 접촉 불량(위성→지상국만 CRC 오류), Zybo JD1→Nucleo D2 선, 지상국 HC-12 VCC/GND는 빵판 말고 Uno 핀에 바로. USB 허브가 가끔 통째로 끊김(Nucleo 리셋 → 위성 SAFE).
@@ -76,6 +89,8 @@ Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. �
 | Nucleo→Zybo→지상국 | 사진 32x24 RGB332(768 B), 조각마다 ACK (약 220 B/s) | 산불 확정 뒤 Zybo가 **160x120 원본을 요청**(`FULL_PHOTO`, 115200 bps 4.8 s) → **Zybo가 JPEG 압축**(`zjpeg.c`, q=10, 39 ms) → 무선은 JPEG 본문만(~550 B, 머리 607 B는 PC가 다시 만듦) → **조각을 연달아 보내고 PHOTO_END/NACK으로 빠진 것만 다시** | 패스 약 6초 안에 사람이 알아볼 사진. 시험: 554 B를 **0.89 s**, 빠진 조각 0. 압축을 Zybo가 맡음(처리 성능 분배) |
 | 지상국 | 부저 | `buz 0|1|2` (기본 0 끔) | 시험 중 소음 |
 | PC | GUI 사진 네모 확대 | JPEG 표시·저장, 32x24는 부드럽게 확대 | |
+
+무대 Uno 최종 코드 (21:05, 팀에서 받은 `uno_testbed_A1_D2_log.ino`로 교체): 모터 1개(ENA D5, IN1 D7, **IN2 A1**), 태양 LED 4개(D3/D6/D12/A0), 산불 LED 3개(D9/D10/D11, `s 0~4`, 버튼 D4), 포토인터럽터 D2가 가려지면 태양 LED만 끔. Task 4개(Motor·Sun·Fire·USB) + queue 3개. 명령 `run N` / `speed N` / `jog N` / `stop` / `sun on|off` / `all off` / `status`. 컴파일 확인(플래시 12 KB, RAM 447 B), `prebuilt/uno_testbed.hex` 갱신. 보드 동작은 아직 이 PC에서 확인 안 함. `uno_testbed/WIRING.md`는 이전(모터 2개) 배선이라 다시 써야 함.
 
 남은 것: 노출(OV7670 AEC 목표 `reg w 24/25/26`)은 어두운 무대에서 다시 맞춤. 지상국 Uno RAM 여유가 적음(부팅 후 ~460 B, Pass 스택 여유 35 B) → 지상국에 기능 추가 시 주의. USB 허브 점검. `project3_sw_boards`(다른 PC 묶음)에는 Nucleo 카메라 수정까지만 반영됨.
 
