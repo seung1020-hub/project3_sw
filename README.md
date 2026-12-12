@@ -8,7 +8,7 @@
 >
 > **기준 브랜치**: `fix/board-test-1211` (12/12 커밋 `978ba33`) + 자동 촬영. 바뀐 파일: `zybo/sw/src/zapp.c`, `zcli.c`, `zybo.h`, `prebuilt/zybo/p3_zybo.elf`
 >
-> **쓰는 법**: Zybo에 `prebuilt/zybo` 올리기 → Zybo 콘솔 `auto 5`(기본, 5초마다) / `auto 0`(끄기) → 패스가 오면 GUI "현장 사진"에 표시
+> **쓰는 법**: Zybo에 `prebuilt/zybo` 올리기(JTAG) 또는 **`prebuilt/zybo/sd/BOOT.BIN`을 SD 카드에 복사 + JP5 = SD**(PC 없이) → 켜면 5초마다 자동 촬영(`auto 0`으로 끄기) → 패스가 오면 GUI "현장 사진"에 표시
 >
 > **결과 (12/12 21:11)**: 5초마다 JPEG 580~593 B, 패스 시작 0.92 s 뒤 지상국 도착 (빠진 조각 0)
 >
