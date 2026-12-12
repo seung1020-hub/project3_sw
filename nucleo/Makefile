@@ -23,7 +23,8 @@ all: $(BUILD)/$(TARGET).bin
 
 $(BUILD):
 	mkdir -p $(BUILD)
-$(BUILD)/%.o: %.c | $(BUILD)
+# 헤더가 바뀌면 다시 빌드 (12/12: board.h 구조체를 바꿨는데 일부 .o가 옛 배치로 남아 값이 엉뚱하게 나옴)
+$(BUILD)/%.o: %.c $(wildcard inc/*.h) ../common/p3_proto.h | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILD)/startup.o: $(ASM) | $(BUILD)
 	$(CC) $(MCU) -c $< -o $@

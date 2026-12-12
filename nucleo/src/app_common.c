@@ -96,8 +96,11 @@ void app_print_status(void)
     con_printf("sat_mode   : %s\n", p3_mode_name(g_sat_mode));
     con_printf("camera     : %s  PID=0x%02X VER=0x%02X  sim=%d colorbar=%d\n",
                g_cam.ok ? "OK" : "NOT FOUND", g_cam.pid, g_cam.ver, g_cam.sim, g_cam.colorbar);
-    con_printf("frames     : ok=%lu bad=%lu timeout=%lu last_read=%lums\n",
-               (unsigned long)g_cam.frames_ok, (unsigned long)g_cam.frames_bad, (unsigned long)g_cam.timeouts, (unsigned long)g_cam.last_read_ms);
+    con_printf("frames     : ok=%lu bad=%lu timeout=%lu rejected=%lu lines=%lu last_read=%lums\n",
+               (unsigned long)g_cam.frames_ok, (unsigned long)g_cam.frames_bad, (unsigned long)g_cam.timeouts, (unsigned long)g_cam.rejected, (unsigned long)g_cam.last_lines, (unsigned long)g_cam.last_read_ms);
+    { uint16_t ln; int st = cam_debug_state(&ln);
+      con_printf("cam_state  : %d lines_now=%u href_pin=%lu vsync_pin=%lu\n", st, ln,
+                 (unsigned long)PIN_RD(HREF_PORT, HREF_PIN), (unsigned long)PIN_RD(VSYNC_PORT, VSYNC_PIN)); }
     con_printf("vsync      : total=%lu seen=%lu missed=%lu\n",
                (unsigned long)g_vsync_count, (unsigned long)g_meas.vsync_seen, (unsigned long)g_meas.vsync_missed);
     con_printf("link rx    : bytes=%lu frames=%u crc_err=%u len_err=%u overflow=%lu\n",

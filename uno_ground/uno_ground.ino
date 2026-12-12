@@ -130,7 +130,12 @@ static bool radioReliable(uint8_t type, const uint8_t *p, uint8_t len)
 
 /* ---------------- 경보음 / 위성 감시 (software timer) ---------------- */
 static void buzzOff(TimerHandle_t) { noTone(PIN_BUZ); rgb(0, inPass, inPass); }
-static void alarm(uint16_t freq, uint16_t ms, bool red) { tone(PIN_BUZ, freq); if (red) rgb(1, 0, 0); xTimerChangePeriod(buzTimer, pdMS_TO_TICKS(ms), 0); xTimerStart(buzTimer, 0); }
+static uint8_t buzLevel = 0;   /* 12/12: 0 끔(기본), 1 작게(낮은 음, 짧게), 2 원래 크기 — 'buz N' */
+static void alarm(uint16_t freq, uint16_t ms, bool red)
+{
+  /* 1: 낮은 음을 60 ms만 (피에조는 낮은 음·짧은 소리가 훨씬 작게 들림), 빨간 LED는 원래 시간만큼 */
+  if (buzLevel == 1) tone(PIN_BUZ, 400, 60); else if (buzLevel == 2) tone(PIN_BUZ, freq);
+  if (red) rgb(1, 0, 0); xTimerChangePeriod(buzTimer, pdMS_TO_TICKS(ms), 0); xTimerStart(buzTimer, 0); }
 static void satWatch(TimerHandle_t)
 {
   if (lastSatHb && millis() - lastSatHb > 3500) {          /* 위성 HB 1 s 주기 → 3번 이상 없음 */
@@ -279,7 +284,7 @@ static void console()
     line[lineLen] = 0; lineLen = 0;
     if (!strcmp(line, "help")) {
       xSemaphoreTake(logMutex, portMAX_DELAY);
-      Serial.println(F("help status beacon los lapreset clear safe down fault feat XX ping at atrx raw pol | buttons: D4 clear, D6 safe, A0 photo again"));
+      Serial.println(F("help status beacon los lapreset clear safe down fault feat XX ping at atrx raw buz 0-2 pol | buttons: D4 clear, D6 safe, A0 photo again"));
       xSemaphoreGive(logMutex);
     } else if (!strcmp(line, "status")) {
       logBegin(F("INF")); Serial.print(F("STATUS pass=")); Serial.print(inPass); Serial.print(F(" photo_pin=")); Serial.print(digitalRead(PIN_PASS));
@@ -298,6 +303,7 @@ static void console()
     else if (!strncmp(line, "feat ", 5)) sendCmdArg(P3_CMD_FEATURE_SET, F("FEATURE_SET"), (uint8_t)strtol(line + 5, NULL, 16));
     else if (!strcmp(line, "ping")) { uint8_t p[4]; p3_put_u32(p, millis()); radioSendSeq(P3_T_PING, ++txSeq, p, 4); logLine(F("INF"), F("PING sent")); }
     else if (!strcmp(line, "pol")) { passBlockedLevel = !passBlockedLevel; logLine(F("INF"), F("photointerrupter polarity inverted")); }
+    else if (!strncmp(line, "buz ", 4)) { buzLevel = (uint8_t)constrain(atoi(line + 4), 0, 2); logBegin(F("INF")); Serial.print(F("BUZZER level=")); Serial.print(buzLevel); Serial.print(F(" (0 off, 1 quiet, 2 loud)")); logEnd(); }
     else if (!strcmp(line, "raw")) { rawDump = !rawDump; Serial.print(F("RAW dump ")); Serial.println(rawDump); }
     else if (!strcmp(line, "atrx")) {
       char c; uint32_t t0;
@@ -392,7 +398,7 @@ void setup()
   /* 부팅 점검: RGB 순서대로, 부저 짧게 */
   /* 스케줄러 시작 전이라 delay()(=vTaskDelay)를 쓰면 멈춤 -> busy-wait 사용 */
   rgb(1, 0, 0); _delay_ms(150); rgb(0, 1, 0); _delay_ms(150); rgb(0, 0, 1); _delay_ms(150); rgb(0, 0, 0);
-  tone(PIN_BUZ, 1500, 80);
+  if (buzLevel) tone(PIN_BUZ, buzLevel == 1 ? 400 : 1500, buzLevel == 1 ? 40 : 80);
   Serial.print(F("[GND][INF][t=")); Serial.print(millis()); Serial.print(F("] SELFTEST photointerrupter_pin=")); Serial.print(digitalRead(PIN_PASS));
   Serial.print(F(" (block it: value must change) free_ram~")); Serial.println(freeRam());
 }

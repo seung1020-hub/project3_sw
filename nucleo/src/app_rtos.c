@@ -48,11 +48,12 @@ static void out(uint8_t type, const uint8_t *p, uint8_t len, int urgent)
     }
 }
 
-static void vsync_cb(void)
+static void vsync_cb(void) { g_meas.vsync_seen++; }
+
+static void frame_done_cb(void)                 /* 한 프레임이 FIFO에 다 들어옴 (VSYNC/HREF ISR) */
 {
     BaseType_t woken = pdFALSE;
-    g_meas.vsync_seen++;
-    if (cam_vsync_isr()) vTaskNotifyGiveFromISR(s_capture, &woken);
+    vTaskNotifyGiveFromISR(s_capture, &woken);
     portYIELD_FROM_ISR(woken);
 }
 
@@ -262,6 +263,7 @@ void app_rtos_start(void)
 
     xEventGroupSetBits(s_ev, EV_CAM_ENABLED);
     vsync_set_callback(vsync_cb);
+    cam_set_done_callback(frame_done_cb);
     vsync_irq_enable(1);
 
     LOGI("RTOS_START 5 tasks + 2 timers (FreeRTOS mode)");

@@ -150,15 +150,18 @@ void app_clear_safe(const char *who)
     g_sat.fault_inject = 0;               /* 결함 주입 해제 → Alert task 루프 탈출 */
     g_sat.fault_reason = 0;
     g_sat.fault_detail = 0;
-    for (tn = TN_RADIO; tn <= TN_TC; tn++)                /* 멈춘 task 다시 시작 */
-        if ((g_sat.suspended & s_alive_bit[tn]) && g_task[tn]) {              /* 멈추지 않은 task면 vTaskResume은 아무 일 안 함 */
-            vTaskResume(g_task[tn]);
-            LOGI("SAFE_RESUME task %u", tn);
-        }
+    EventBits_t was = g_sat.suspended;
+    /* 모드를 먼저 NOMINAL로 바꾼 뒤에 task를 깨움 (12/12): 먼저 깨우면 Downlink(우선순위 2)가 Cli보다 먼저 돌며
+       아직 SAFE인 것을 보고 스스로 다시 멈춤 → 0.5 s 뒤 PL watchdog → SAFE 반복 */
     g_sat.suspended = 0;
     if (g_task[TN_SUP] && s_sup_raised) { vTaskPrioritySet(g_task[TN_SUP], 3); s_sup_raised = 0; }
     wdt_clear();
     app_set_mode(P3_MODE_NOMINAL, who);
+    for (tn = TN_RADIO; tn <= TN_TC; tn++)                /* 멈춘 task 다시 시작 */
+        if ((was & s_alive_bit[tn]) && g_task[tn]) {                          /* 멈추지 않은 task면 vTaskResume은 아무 일 안 함 */
+            vTaskResume(g_task[tn]);
+            LOGI("SAFE_RESUME task %u", tn);
+        }
     LOGI("SAFE_CLEARED recover_ms=%lu", (unsigned long)(ms_now() - t0));
 }
 

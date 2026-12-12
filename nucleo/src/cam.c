@@ -82,23 +82,15 @@ int sccb_read(uint8_t reg, uint8_t *val)
     return e;
 }
 
-/* ---------------- 레지스터 표 (QVGA RGB565) ---------------- */
+/* ---------------- 레지스터 표 (QQVGA 160x120 RGB565) ---------------- */
+/* FireCamera(fire_camera_qvga_main.c)에서 보드로 검증된 QQVGA 160x120 RGB565 설정 (12/12) */
 static const uint8_t s_regs[][2] = {
-    {0x11, 0x01},   /* CLKRC: 입력 클럭 /2 (프레임 느리게 → 안정) */
-    {0x12, 0x14},   /* COM7: QVGA + RGB */
-    {0x40, 0xD0},   /* COM15: RGB565, 0..255 전체 범위 */
-    {0x8C, 0x00},   /* RGB444 끔 */
-    {0x3A, 0x04},   /* TSLB */
-    {0x0C, 0x04},   /* COM3: 스케일링 허용 */
-    {0x3E, 0x19},   /* COM14 */
-    {0x70, 0x3A}, {0x71, 0x35}, {0x72, 0x11}, {0x73, 0xF1}, {0xA2, 0x02},
-    {0x17, 0x14}, {0x18, 0x02}, {0x32, 0xA4},   /* 가로 창 */
-    {0x19, 0x03}, {0x1A, 0x7B}, {0x03, 0x0A},   /* 세로 창 */
-    {0x13, 0xE7},   /* COM8: AGC, AWB, AEC 자동 */
-    {0x14, 0x18},   /* COM9: AGC 최대 4x */
-    {0x3D, 0xC0},   /* COM13: gamma, UV 자동 */
-    {0x4F, 0xB3}, {0x50, 0xB3}, {0x51, 0x00}, {0x52, 0x3D}, {0x53, 0xA7}, {0x54, 0xE4}, {0x58, 0x9E},  /* 색 행렬 */
-    {0x42, 0x00},   /* COM17: 컬러바 끔 */
+    {0x11, 0x00}, {0x12, 0x04}, {0x8C, 0x00}, {0x40, 0xD0},   /* CLKRC, COM7 RGB, RGB444 끔, COM15 RGB565 */
+    {0x3A, 0x04}, {0x15, 0x00}, {0x0C, 0x04}, {0x3E, 0x1A},   /* TSLB, COM10, COM3 스케일, COM14 */
+    {0x17, 0x18}, {0x18, 0x06}, {0x32, 0x00}, {0x19, 0x02}, {0x1A, 0x7A}, {0x03, 0x00},   /* 창 */
+    {0x70, 0x3A}, {0x71, 0x35}, {0x72, 0x22}, {0x73, 0xF2}, {0xA2, 0x02},   /* 1/4 축소 */
+    {0xB0, 0x84}, {0x4F, 0x80}, {0x50, 0x80}, {0x51, 0x00}, {0x52, 0x22},   /* 색 행렬 */
+    {0x53, 0x5E}, {0x54, 0x80}, {0x58, 0x9E}, {0x13, 0xE7}, {0x6F, 0x9F}, {0x42, 0x00}
 };
 
 int cam_init(void)
@@ -119,7 +111,7 @@ int cam_init(void)
         return -2;
     }
     if (sccb_write(0x12, 0x80)) { LOGE("CAM_RESET_FAIL -> E-NUC-CAM1"); return -1; }
-    delay_ms(100);
+    delay_ms(150);
     for (i = 0; i < sizeof(s_regs) / 2; i++) {
         if (sccb_write(s_regs[i][0], s_regs[i][1])) {
             LOGE("CAM_REG_WRITE_FAIL reg=0x%02X -> E-NUC-CAM1", s_regs[i][0]);
@@ -127,59 +119,106 @@ int cam_init(void)
         }
         delay_us(300);
     }
+    if (cam_set_profile(CAM_QVGA_DEFAULT)) { LOGE("CAM_PROFILE_FAIL -> E-NUC-CAM1"); return -3; }
     g_cam.ok = 1;
-    LOGI("CAM_OK OV7670 PID=0x%02X VER=0x%02X, %u registers set (QVGA RGB565)", pid, ver, (unsigned)(sizeof(s_regs) / 2));
+    LOGI("CAM_OK OV7670 PID=0x%02X VER=0x%02X, %u registers set (QQVGA 160x120 RGB565)", pid, ver, (unsigned)(sizeof(s_regs) / 2));
+    return 0;
+}
+
+enum { CS_IDLE = 0, CS_ARMED, CS_RESET, CS_WRITING, CS_GUARD_WAIT, CS_GUARD, CS_DONE };
+static volatile uint8_t s_cs = CS_IDLE;
+
+/* 해상도: FireCamera select_profile()과 같은 4개 레지스터 (CLKRC, COM14, 축소, PCLK 나누기). 다시 읽어 확인 */
+int cam_set_profile(int qvga)
+{
+    const uint8_t set[4][2] = {
+        { 0x11, qvga ? 0x01 : 0x00 }, { 0x3E, qvga ? 0x19 : 0x1A },
+        { 0x72, qvga ? 0x11 : 0x22 }, { 0x73, qvga ? 0xF1 : 0xF2 } };
+    int i;
+    uint8_t v;
+    s_cs = CS_IDLE;                                   /* 바꾸는 동안 캡처 멈춤 */
+    PIN_LO(WEN_PORT, WEN_PIN);
+    for (i = 0; i < 4; i++) {
+        if (sccb_write(set[i][0], set[i][1]) || sccb_read(set[i][0], &v) || v != set[i][1]) return -1;
+        delay_us(300);
+    }
+    g_cam.src_w = qvga ? 320 : 160;
+    g_cam.src_h = qvga ? 240 : 120;
+    LOGI("CAM_PROFILE %ux%u", g_cam.src_w, g_cam.src_h);
     return 0;
 }
 
 void cam_set_colorbar(int on)
 {
     g_cam.colorbar = on;
-    if (!g_cam.ok) return;
-    sccb_write(0x42, on ? 0x08 : 0x00);         /* COM17 DSP 컬러바 */
-    sccb_write(0x12, on ? 0x16 : 0x14);         /* COM7 컬러바 bit */
+    sccb_write(0x42, on ? 0x08 : 0x00);         /* COM17 DSP 컬러바만 (COM7은 해상도라 건드리지 않음) */
     LOGI("CAM_COLORBAR %s", on ? "ON (expect vertical color stripes)" : "OFF");
 }
 
-/* ---------------- FIFO 캡처 상태 기계 ---------------- */
-enum { CS_IDLE = 0, CS_ARMED, CS_WRITING, CS_DONE };
-static volatile uint8_t s_cs = CS_IDLE;
+/* ---------------- FIFO 캡처 상태 기계 (FireCamera 방식, 12/12) ----------------
+ *  ARMED  --VSYNC 상승--> WRST LOW 유지 (VSYNC 동안 쓰기 포인터 리셋)
+ *  RESET  --VSYNC 하강--> WRST HIGH, WEN=1, 줄 수 0 (FIFO /WE는 모듈에서 HREF로 걸러짐)
+ *  WRITING: HREF 상승마다 줄 수 +1
+ *  WRITING--VSYNC 상승--> WEN=0. 줄 수가 120이 아니면 (VSYNC 잡음 등) 버리고 이 VSYNC부터 다시 = RESET
+ *  GUARD_WAIT --VSYNC 하강--> WEN=1 (보호 줄)
+ *  GUARD: HREF 하강 2번 → WEN=0, DONE (AL422B: 마지막 데이터와 쓰기 포인터 사이 128 B 이상 필요)
+ *  잡음 VSYNC는 에지 뒤 핀 값이 맞는지로도 거름 */
+static volatile uint16_t s_lines;
+static volatile uint8_t s_guards;
 
-void cam_arm(void) { s_cs = CS_ARMED; }
+void cam_arm(void) { PIN_LO(WEN_PORT, WEN_PIN); PIN_HI(WRST_PORT, WRST_PIN); s_cs = CS_ARMED; }
 int  cam_capture_done(void) { return s_cs == CS_DONE; }
+int  cam_debug_state(uint16_t *lines) { *lines = s_lines; return s_cs; }   /* status 표시용 */
 
-/* VSYNC 상승 에지마다 (ISR 또는 super loop 폴링에서) 호출 */
-int cam_vsync_isr(void)
+int cam_vsync_isr(int level)
 {
     volatile int i;
+    for (i = 0; i < 32; i++) { }                         /* 약 2 us 뒤에도 같은 값이어야 진짜 에지 */
+    if ((int)PIN_RD(VSYNC_PORT, VSYNC_PIN) != level) return 0;
     switch (s_cs) {
     case CS_ARMED:
-        PIN_LO(WRST_PORT, WRST_PIN);
-        for (i = 0; i < 40; i++) { }            /* 쓰기 포인터 리셋 펄스 */
-        PIN_HI(WRST_PORT, WRST_PIN);
-        PIN_HI(WEN_PORT, WEN_PIN);
-        s_cs = CS_WRITING;
+        if (level) { PIN_LO(WRST_PORT, WRST_PIN); s_cs = CS_RESET; }
+        break;
+    case CS_RESET:
+        if (!level) { PIN_HI(WRST_PORT, WRST_PIN); s_lines = 0; PIN_HI(WEN_PORT, WEN_PIN); s_cs = CS_WRITING; }
         break;
     case CS_WRITING:
-        PIN_LO(WEN_PORT, WEN_PIN);
-        s_cs = CS_DONE;
-        return 1;
+        if (level) {
+            PIN_LO(WEN_PORT, WEN_PIN);
+            g_cam.last_lines = s_lines;
+            if (s_lines == g_cam.src_h) s_cs = CS_GUARD_WAIT;
+            else { g_cam.rejected++; PIN_LO(WRST_PORT, WRST_PIN); s_cs = CS_RESET; }   /* 이 VSYNC부터 다시 */
+        }
+        break;
+    case CS_GUARD_WAIT:
+        if (!level) { s_guards = 0; PIN_HI(WEN_PORT, WEN_PIN); s_cs = CS_GUARD; }
+        break;
+    case CS_GUARD:
+        if (level) { PIN_LO(WEN_PORT, WEN_PIN); s_cs = CS_DONE; return 1; }   /* 보호 줄 전에 VSYNC: 그래도 끝 */
+        break;
     default:
         break;
     }
     return 0;
 }
 
+int cam_href_isr(int level)
+{
+    if (s_cs == CS_WRITING) { if (level) s_lines++; }
+    else if (s_cs == CS_GUARD && !level && ++s_guards >= 2) { PIN_LO(WEN_PORT, WEN_PIN); s_cs = CS_DONE; return 1; }
+    return 0;
+}
+
 /* ---------------- FIFO 읽기 + 축소 + 빨강 분석 ---------------- */
 #define RCLK_LO() (RCLK_PORT->BRR  = (1u << RCLK_PIN))
 #define RCLK_HI() (RCLK_PORT->BSRR = (1u << RCLK_PIN))
-static inline uint8_t fifo_byte(void)
+static inline uint8_t fifo_byte(void)       /* 상승 에지로 다음 바이트를 내보내고 HIGH 동안 읽음 (FireCamera와 같은 위상) */
 {
     uint8_t d;
-    RCLK_LO();
-    __NOP(); __NOP();
-    d = (uint8_t)(CAM_DATA_PORT->IDR & 0xFF);
     RCLK_HI();
+    __NOP(); __NOP(); __NOP(); __NOP();
+    d = (uint8_t)(CAM_DATA_PORT->IDR & 0xFF);
+    RCLK_LO();
     return d;
 }
 
@@ -207,38 +246,44 @@ int cam_read_frame(frame_result_t *res)
 {
     uint32_t x, y, t0 = millis();
     uint8_t hi, lo, r, g, b;
+    const uint32_t sw = g_cam.src_w, sh = g_cam.src_h, cell = sw / P3_PHOTO_W;   /* 320→10, 160→5 */
     memset(s_redmap, 0, sizeof(s_redmap));
     res->red_sum = 0; res->red_max = 0;
 
-    /* 읽기 포인터 리셋 */
-    PIN_LO(RRST_PORT, RRST_PIN);
-    RCLK_LO(); RCLK_HI(); RCLK_LO();
-    PIN_HI(RRST_PORT, RRST_PIN);
-    RCLK_HI();
+    /* 읽기 포인터 리셋: RRST LOW 동안 클럭 여러 번 (FireCamera: 8번) */
+    {
+        int k;
+        PIN_LO(OE_PORT, OE_PIN);
+        PIN_LO(RRST_PORT, RRST_PIN);
+        for (k = 0; k < 8; k++) { RCLK_LO(); __NOP(); __NOP(); RCLK_HI(); __NOP(); __NOP(); }
+        RCLK_LO();
+        PIN_HI(RRST_PORT, RRST_PIN);
+    }
 
-    for (y = 0; y < 240; y++) {
-        uint32_t by = y / 10, ry = y % 10;
-        for (x = 0; x < 320; x++) {
+    for (y = 0; y < sh; y++) {
+        uint32_t by = y / cell, ry = y % cell;
+        for (x = 0; x < sw; x++) {
             hi = fifo_byte();
             lo = fifo_byte();
-            /* 블록 안에서 2픽셀 간격으로만 계산 (시간 절약) */
-            if ((ry & 1) == 0 && (x & 1) == 0) {
-                r = (uint8_t)(hi & 0xF8);
-                g = (uint8_t)(((hi & 0x07) << 5) | ((lo & 0xE0) >> 3));
-                b = (uint8_t)((lo & 0x1F) << 3);
-                {
-                    uint32_t idx = by * P3_PHOTO_W + x / 10;
-                    if (is_red(r, g, b)) {
-                        s_redmap[idx] = 1;
-                        res->red_sum += r;
-                        if (r > res->red_max) res->red_max = r;
-                    }
-                    if (ry == 4 && (x % 10) == 4) res->img[idx] = to_rgb332(r, g, b);
+            r = (uint8_t)(hi & 0xF8);
+            g = (uint8_t)(((hi & 0x07) << 5) | ((lo & 0xE0) >> 3));
+            b = (uint8_t)((lo & 0x1F) << 3);
+            {
+                uint32_t idx = by * P3_PHOTO_W + x / cell;
+                if (is_red(r, g, b)) {
+                    s_redmap[idx] = 1;
+                    res->red_sum += r;
+                    if (r > res->red_max) res->red_max = r;
                 }
+                if (ry == cell / 2 && (x % cell) == cell / 2) res->img[idx] = to_rgb332(r, g, b);
             }
         }
     }
-    s_cs = CS_IDLE;
+    /* 다 읽으면 DONE일 때만 IDLE로 (12/12): 무조건 IDLE로 덮으면, 그사이 Capture task(우선순위 높음)가
+       걸어 둔 다음 촬영(ARMED)이 지워져 한 번 걸러 600 ms 타임아웃 */
+    __disable_irq();
+    if (s_cs == CS_DONE) s_cs = CS_IDLE;
+    __enable_irq();
     g_cam.last_read_ms = millis() - t0;
     finish_result(res, s_redmap);
     g_cam.frames_ok++;

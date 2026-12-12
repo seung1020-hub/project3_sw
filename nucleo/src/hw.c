@@ -10,6 +10,7 @@ static volatile uint32_t s_ms;
 volatile uint32_t g_link_rx_bytes, g_link_rx_overflow, g_link_last_rx_ms;
 volatile uint32_t g_vsync_count;
 static void (*s_vsync_cb)(void);
+static void (*s_done_cb)(void);
 static StreamBufferHandle_t s_link_sb;
 
 /* ---------- 링버퍼 (콘솔 RX, super loop 링크 RX) ---------- */
@@ -52,6 +53,7 @@ static void gpio_init(void)
 
     for (i = 0; i < 8; i++) gpio_cfg(GPIOC, i, GP_IN_FLOAT);       /* 카메라 데이터 */
     gpio_cfg(VSYNC_PORT, VSYNC_PIN, GP_IN_FLOAT);
+    gpio_cfg(HREF_PORT, HREF_PIN, GP_IN_FLOAT);
     gpio_cfg(WRST_PORT, WRST_PIN, GP_OUT_PP); PIN_HI(WRST_PORT, WRST_PIN);
     gpio_cfg(WEN_PORT,  WEN_PIN,  GP_OUT_PP); PIN_LO(WEN_PORT,  WEN_PIN);
     gpio_cfg(RCLK_PORT, RCLK_PIN, GP_OUT_PP); PIN_HI(RCLK_PORT, RCLK_PIN);
@@ -86,14 +88,17 @@ void hw_init(void)
     TIM2->DIER = TIM_DIER_UIE;
     TIM2->CR1 = TIM_CR1_CEN;
 
-    /* EXTI0 = PA0 상승 에지 (VSYNC) */
+    /* EXTI0 = PA0 VSYNC 양쪽 에지, EXTI8 = PB8 HREF 양쪽 에지 (FireCamera 방식 캡처) */
     AFIO->EXTICR[0] = (AFIO->EXTICR[0] & ~0xFu) | 0x0;   /* PA */
-    EXTI->RTSR |= 1u << 0;
-    EXTI->IMR  |= 1u << 0;
+    AFIO->EXTICR[2] = (AFIO->EXTICR[2] & ~0xFu) | 0x1;   /* EXTI8 = PB */
+    EXTI->RTSR |= (1u << 0) | (1u << 8);
+    EXTI->FTSR |= (1u << 0) | (1u << 8);
+    EXTI->IMR  |= (1u << 0) | (1u << 8);
 
     /* 인터럽트 우선순위: FreeRTOS FromISR 사용 가능 범위(5~15) */
     NVIC_SetPriority(TIM2_IRQn, 5);
     NVIC_SetPriority(EXTI0_IRQn, 6);     /* VSYNC */
+    NVIC_SetPriority(EXTI9_5_IRQn, 6);   /* HREF */
     NVIC_SetPriority(USART1_IRQn, 7);    /* Zybo 링크 */
     NVIC_SetPriority(USART2_IRQn, 8);    /* 콘솔 */
     NVIC_EnableIRQ(TIM2_IRQn);
@@ -133,8 +138,13 @@ int  link_hw_getc(void) { return rb_get(&s_link_rx); }
 void link_hw_set_rtos(void *sb) { s_link_sb = (StreamBufferHandle_t)sb; }
 
 /* ---------- VSYNC ---------- */
-void vsync_irq_enable(int en) { if (en) { EXTI->PR = 1; NVIC_EnableIRQ(EXTI0_IRQn); } else NVIC_DisableIRQ(EXTI0_IRQn); }
+void vsync_irq_enable(int en)
+{
+    if (en) { EXTI->PR = (1u << 0) | (1u << 8); NVIC_EnableIRQ(EXTI0_IRQn); NVIC_EnableIRQ(EXTI9_5_IRQn); }
+    else { NVIC_DisableIRQ(EXTI0_IRQn); NVIC_DisableIRQ(EXTI9_5_IRQn); }
+}
 void vsync_set_callback(void (*cb)(void)) { s_vsync_cb = cb; }
+void cam_set_done_callback(void (*cb)(void)) { s_done_cb = cb; }
 
 /* ---------- 인터럽트 핸들러 ---------- */
 void TIM2_IRQHandler(void)
@@ -145,9 +155,19 @@ void TIM2_IRQHandler(void)
 
 void EXTI0_IRQHandler(void)
 {
+    int level;
     EXTI->PR = 1u << 0;
-    g_vsync_count++;
-    if (s_vsync_cb) s_vsync_cb();
+    level = (int)PIN_RD(VSYNC_PORT, VSYNC_PIN);
+    if (level) { g_vsync_count++; if (s_vsync_cb) s_vsync_cb(); }
+    if (cam_vsync_isr(level) && s_done_cb) s_done_cb();
+}
+
+void EXTI9_5_IRQHandler(void)
+{
+    if (EXTI->PR & (1u << 8)) {
+        EXTI->PR = 1u << 8;
+        if (cam_href_isr((int)PIN_RD(HREF_PORT, HREF_PIN)) && s_done_cb) s_done_cb();
+    }
 }
 
 void USART1_IRQHandler(void)

@@ -4,7 +4,8 @@
  *
  *  카메라 OV7670 + AL422B FIFO
  *   D0~D7  : PC0 ~ PC7  (입력, 한 번에 8비트 읽기)
- *   VSYNC  : PA0        (EXTI0, 상승 에지 = 프레임 시작)
+ *   VSYNC  : PA0        (EXTI0, 양쪽 에지)
+ *   HREF   : PB8        (EXTI8, 줄 수 세기 → 한 프레임이 120줄 다 들어왔는지 검증)
  *   WRST   : PB12       (FIFO 쓰기 포인터 리셋, active low)
  *   WEN(WR): PA4        (FIFO 쓰기 허용, active high)
  *   RCLK   : PB13       (FIFO 읽기 클럭)
@@ -44,6 +45,9 @@
 #define SIOD_PIN  11
 #define VSYNC_PORT GPIOA
 #define VSYNC_PIN  0
+#define HREF_PORT  GPIOB
+#define HREF_PIN   8
+#define CAM_QVGA_DEFAULT 0        /* 0 = 160x120 (컬러바 완벽, 7.5 fps), 1 = 320x240 (오른쪽 끝 1~2칸 어긋남, 3 fps). 'cam qvga|qqvga'로 바꿈 */
 
 #define PIN_HI(port, pin)  ((port)->BSRR = (1u << (pin)))
 #define PIN_LO(port, pin)  ((port)->BRR  = (1u << (pin)))
@@ -82,7 +86,8 @@ void     link_hw_set_rtos(void *stream_buffer);  /* RTOS 모드: ISR이 stream b
 /* VSYNC (EXTI0) */
 extern volatile uint32_t g_vsync_count;
 void     vsync_irq_enable(int en);
-void     vsync_set_callback(void (*cb)(void));
+void     vsync_set_callback(void (*cb)(void));   /* VSYNC 상승마다 (측정용) */
+void     cam_set_done_callback(void (*cb)(void)); /* 프레임이 FIFO에 다 들어오면 (ISR에서) */
 
 /* ---------- log.c ---------- */
 enum { LOG_ERR = 0, LOG_WRN = 1, LOG_INF = 2, LOG_DBG = 3 };
@@ -104,6 +109,9 @@ typedef struct {
     int      colorbar;      /* 1 = 카메라 내장 컬러바 */
     uint8_t  pid, ver;      /* 0x76, 0x73 이면 정상 OV7670 */
     uint32_t frames_ok, frames_bad, timeouts;
+    uint32_t rejected;      /* 줄 수가 120이 아니라 버린 프레임 (VSYNC 잡음 등) */
+    uint32_t last_lines;    /* 마지막으로 센 HREF 줄 수 */
+    uint16_t src_w, src_h;  /* 카메라 해상도 (320x240 또는 160x120) */
     uint32_t last_read_ms;  /* FIFO 읽는 데 걸린 시간 */
 } cam_state_t;
 extern cam_state_t g_cam;
@@ -112,10 +120,13 @@ int  cam_init(void);                           /* 0 = 성공 */
 int  sccb_write(uint8_t reg, uint8_t val);     /* 0 = ACK */
 int  sccb_read(uint8_t reg, uint8_t *val);
 void cam_set_colorbar(int on);
+int  cam_set_profile(int qvga);               /* 1 = 320x240, 0 = 160x120. 0 = 성공 */
 /* 캡처 상태 기계 (VSYNC 때 호출) */
 void cam_arm(void);           /* 다음 프레임 잡기 시작 */
 int  cam_capture_done(void);
-int  cam_vsync_isr(void);     /* VSYNC 상승 에지마다 호출. 1 = 방금 한 프레임 다 씀 */
+int  cam_vsync_isr(int level);  /* VSYNC 에지마다 (level = 지금 핀 값). 1 = 한 프레임 다 씀 */
+int  cam_debug_state(uint16_t *lines);   /* 0 IDLE 1 ARMED 2 RESET 3 WRITING 4 GUARD_WAIT 5 GUARD 6 DONE */
+int  cam_href_isr(int level);   /* HREF 에지마다. 1 = 한 프레임 다 씀 */
 /* FIFO에서 한 프레임 읽어 32x24 RGB332 + 빨강 분석. 0 = 성공 */
 typedef struct {
     uint8_t  img[P3_PHOTO_BYTES];

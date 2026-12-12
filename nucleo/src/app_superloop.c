@@ -48,8 +48,7 @@ void app_superloop_run(void)
             uint32_t total = g_vsync_count;
             g_meas.vsync_seen++;
             if (total - vs_total_prev > 1) g_meas.vsync_missed += (total - vs_total_prev - 1);
-            vs_total_prev = total;
-            cam_vsync_isr();
+            vs_total_prev = total;   /* 캡처 자체는 VSYNC/HREF 인터럽트가 함 (12/12), 여기서는 놓친 VSYNC만 셈 */
         }
         vs_prev = vs;
 

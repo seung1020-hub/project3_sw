@@ -20,6 +20,7 @@ static void help(void)
         "tasks                FreeRTOS stack/heap free (RTOS mode only)\n"
         "cam                  re-init camera (SCCB check)\n"
         "cam bar on|off       camera built-in color bar test pattern\n"
+        "cam qvga|qqvga       camera 320x240 (default) or 160x120\n"
         "cam sim on|off       fake image without camera\n"
         "snap                 take one photo, print ASCII + PHOTO hex\n"
         "stream on|off        every frame: FRAME line + PHOTO hex (PC camera tuner)\n"
@@ -44,8 +45,9 @@ static void exec(char *l)
     else if (!strcmp(a, "cam")) {
         if (!b) cam_init();
         else if (!strcmp(b, "bar")) cam_set_colorbar(c && !strcmp(c, "on"));
+        else if (!strcmp(b, "qvga") || !strcmp(b, "qqvga")) { if (cam_set_profile(!strcmp(b, "qvga"))) LOGE("CAM_PROFILE_FAIL"); }
         else if (!strcmp(b, "sim")) { g_cam.sim = (c && !strcmp(c, "on")); LOGI("CAM_SIM %s", g_cam.sim ? "ON (fake image)" : "OFF"); }
-        else con_printf("usage: cam | cam bar on|off | cam sim on|off\n");
+        else con_printf("usage: cam | cam bar on|off | cam qvga|qqvga | cam sim on|off\n");
     }
     else if (!strcmp(a, "snap")) { g_force_photo = 1; con_printf("snap requested (next frame)\n"); }
     else if (!strcmp(a, "stream")) { g_stream = (b && !strcmp(b, "on")); LOGI("STREAM %s", g_stream ? "ON" : "OFF"); }
