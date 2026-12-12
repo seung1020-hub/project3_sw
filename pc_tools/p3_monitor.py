@@ -106,6 +106,10 @@ def handle_line(port, line):
     r = ground_photos.feed(line)
     if r and r[0] != "info":
         status, img, pid = r
+        if img is not None and img[:2] == bytes([0xFF, 0xD8]):          # 12/12: JPEG 그대로 저장
+            fn = os.path.join(PHOTO_DIR, "ground_photo%s_%s.jpg" % (pid, datetime.datetime.now().strftime("%H%M%S")))
+            with open(fn, "wb") as f: f.write(img)
+            return "%s[PHOTO] downlink complete id=%s (%s) -> %s%s" % (GRN, pid, status, fn, RST)
         if img is not None:
             fn = save_photo("ground", pid, img)
             return "%s[PHOTO] downlink complete id=%s (%s) -> %s%s" % (GRN, pid, status, fn, RST)

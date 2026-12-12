@@ -8,6 +8,7 @@ uint8_t g_force_photo;          /* 다음 프레임 사진을 무조건 보냄 (
 uint8_t g_test_fire;            /* 다음 프레임을 산불로 처리 (TEST_FIRE) */
 uint8_t g_photo_id;
 uint8_t g_stream;               /* 1 = 매 프레임 사진+빨강 정보를 콘솔로 (PC 카메라 튜닝 툴) */
+volatile uint8_t g_full_req, g_full_id;   /* Zybo FULL_PHOTO 요청: 다음 프레임을 160x120 원본으로 (12/12) */
 
 /* 명령 처리: 두 모드 공통. rx_ms = 마지막 바이트가 도착한 시각 */
 void app_handle_frame(const p3_frame_t *f, uint32_t rx_ms)
@@ -33,8 +34,9 @@ void app_handle_frame(const p3_frame_t *f, uint32_t rx_ms)
         if (f->len < 1) break;
         switch (f->payload[0]) {
         case P3_CMD_CAPTURE_NOW: g_force_photo = 1; LOGI("CMD CAPTURE_NOW"); break;
-        case P3_CMD_TEST_FIRE:   g_test_fire = 2;   LOGI("CMD TEST_FIRE (next frame reported as fire)"); break;
+        case P3_CMD_TEST_FIRE:   g_test_fire = 6;   LOGI("CMD TEST_FIRE (next 6 frames reported as fire)"); break;
         case P3_CMD_CAM_PATTERN: cam_set_colorbar(f->len > 1 ? f->payload[1] : 1); break;
+        case P3_CMD_FULL_PHOTO:  g_full_id = f->len > 1 ? f->payload[1] : 0; g_full_req = 1; LOGI("CMD FULL_PHOTO id=%u (next frame 160x120)", g_full_id); break;
         default: LOGW("CMD_UNKNOWN code=%u", f->payload[0]); break;
         }
         break;

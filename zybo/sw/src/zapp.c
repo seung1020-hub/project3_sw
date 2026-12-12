@@ -18,9 +18,14 @@
  */
 #include <string.h>
 #include "zybo.h"
+#include "zjpeg.h"
 
 sat_state_t g_sat;
 photo_slot_t g_photo[PHOTO_SLOTS];
+static uint8_t s_full_buf[PHOTO_SLOTS][P3_FULL_BYTES];   /* 160x120 RGB565 원본 (칸마다 38.4 KB, DDR) */
+static SemaphoreHandle_t s_nack_sem;                      /* 지상국 PHOTO_NACK 도착 */
+static volatile uint8_t s_nack_id = 0xFF;
+static uint8_t s_nack_map[P3_NACK_BYTES];
 SemaphoreHandle_t g_photo_free;
 QueueHandle_t g_alert_q, g_power_mbox;
 EventGroupHandle_t g_ev;
@@ -327,6 +332,13 @@ void app_handle_radio(const p3_frame_t *f)
     case P3_T_PING:
         link_send(LINK_HC12, P3_T_PONG, f->payload, f->len);
         break;
+    case P3_T_PHOTO_NACK:                                  /* 12/12: 연달아 보낸 뒤 빠진 조각 목록 */
+        if (f->len >= 1 + P3_NACK_BYTES) {
+            memcpy(s_nack_map, &f->payload[1], P3_NACK_BYTES);
+            s_nack_id = f->payload[0];
+            xSemaphoreGive(s_nack_sem);
+        }
+        break;
     case P3_T_PONG:
         if (f->len >= 4) LOGI("RADIO_PONG rtt=%lums", (unsigned long)(ms_now() - p3_get_u32(f->payload)));
         break;
@@ -363,6 +375,35 @@ void app_handle_nuc(const p3_frame_t *f)
     case P3_T_PHOTO_INFO:
         photo_slot_for(f->payload[0], 1);
         break;
+    case P3_T_FULL_CHUNK: {                                /* 12/12: 160x120 원본 조각 (23 B) */
+        int s;
+        uint16_t idx;
+        uint8_t n;
+        photo_slot_t *ph;
+        if (f->len < 4) break;
+        s = photo_slot_for(f->payload[0], 0);
+        idx = (uint16_t)((f->payload[1] << 8) | f->payload[2]);
+        n = (uint8_t)(f->len - 3);
+        if (s < 0) break;
+        ph = &g_photo[s];
+        if (!ph->full_req || ph->full_rx || idx >= P3_FULL_CHUNKS || (uint32_t)idx * P3_FULL_CHUNK_DATA + n > P3_FULL_BYTES) break;
+        if (!ph->full_got) ph->full_t0_ms = ms_now();
+        if (!(ph->full_mask[idx >> 3] & (1u << (idx & 7)))) {
+            ph->full_mask[idx >> 3] |= (uint8_t)(1u << (idx & 7));
+            memcpy(&s_full_buf[s][(uint32_t)idx * P3_FULL_CHUNK_DATA], &f->payload[3], n);
+            ph->full_got++;
+        }
+        if (ph->full_got == P3_FULL_CHUNKS || idx == P3_FULL_CHUNKS - 1) {
+            if (ph->full_got + 30 >= P3_FULL_CHUNKS) {      /* 몇 조각 빠지면 그 자리는 0 (JPEG에 점 정도) */
+                ph->full_rx = 1;
+                LOGI("FULL_PHOTO_RX id=%u %u/%u chunks in %lums", ph->id, ph->full_got, P3_FULL_CHUNKS, (unsigned long)(ms_now() - ph->full_t0_ms));
+            } else {
+                LOGW("FULL_PHOTO_INCOMPLETE id=%u %u/%u -> send 32x24 instead", ph->id, ph->full_got, P3_FULL_CHUNKS);
+                ph->full_req = 0;
+            }
+        }
+        break;
+    }
     case P3_T_PHOTO_CHUNK: {
         int s = photo_slot_for(f->payload[0], 1);
         uint8_t idx = f->payload[1];
@@ -505,7 +546,13 @@ static void analysis_task(void *a)
             if (g_sat.mode != P3_MODE_SAFE) make_alert(fc.cx, fc.cy, fc.pid);
             if (s >= 0) {
                 g_photo[s].confirmed = 1;
-                if (g_photo[s].complete && !g_photo[s].packed) photo_pack(&g_photo[s]);   /* 무거운 일: 여기서 압축 */
+                if (!g_photo[s].full_req && g_sat.nuc_seen) {   /* 12/12: 고화질 1장 요청 → Nucleo가 다음 프레임을 160x120으로 */
+                    uint8_t cp[2] = { P3_CMD_FULL_PHOTO, fc.pid };
+                    g_photo[s].full_req = 1; g_photo[s].full_req_ms = ms_now();
+                    link_send(LINK_NUC, P3_T_CMD, cp, 2);
+                    LOGI("FULL_PHOTO_REQ id=%u -> Nucleo", fc.pid);
+                }
+                if (g_photo[s].complete && !g_photo[s].packed) photo_pack(&g_photo[s]);   /* 32x24 대비용 */
             }
         } else {
             g_sat.reject_count++;
@@ -630,9 +677,97 @@ static void supervisor_task(void *a)
     }
 }
 
+/* 12/12: 고화질이 다 왔으면 JPEG로 (Downlink task에서: FPU를 쓰므로 vPortTaskUsesFPU 한 task에서만) */
+static void photo_jpeg_if_ready(photo_slot_t *ph, int slot)
+{
+    int q = 10, n = -1;
+    uint32_t t0;
+    if (!ph->used || !ph->full_rx || ph->full_done) return;
+    t0 = ms_now();
+    for (;;) {
+        n = zjpeg_encode_rgb565(s_full_buf[slot], P3_FULL_W, P3_FULL_H, q, ph->jpeg, (int)sizeof(ph->jpeg));
+        if (n > 0 && n - zjpeg_header_len() <= P3_DL_MAX_BYTES) break;
+        if (q <= 2) { n = -1; break; }
+        q = q > 5 ? q - 3 : 2;                             /* 너무 크면 품질을 낮춰 다시 */
+        alive(EV_ALIVE_DOWN, TN_DOWN);
+    }
+    ph->full_done = 1;
+    if (n < 0) { LOGW("PHOTO_JPEG_FAIL id=%u -> send 32x24 instead", ph->id); ph->full_req = 0; return; }
+    ph->jpeg_hdr = (uint16_t)zjpeg_header_len();
+    ph->bytes = (uint16_t)(n - ph->jpeg_hdr);
+    ph->codec = P3_CODEC_JPEG; ph->jpeg_q = (uint8_t)q; ph->packed = 1; ph->dl_started = 0;
+    LOGI("PHOTO_JPEG id=%u 160x120 %u B -> %d B (radio %u B, header %u B rebuilt on PC) q=%d in %lums",
+         ph->id, P3_FULL_BYTES, n, ph->bytes, ph->jpeg_hdr, q, (unsigned long)(ms_now() - t0));
+}
+
+static int nack_count(const photo_slot_t *ph, int chunks)
+{
+    int c, k = 0;
+    for (c = 0; c < chunks; c++) if (ph->miss[c >> 3] & (1u << (c & 7))) k++;
+    return k;
+}
+
+/* 한 장 내려보내기: 빠진 조각을 ACK 없이 연달아 → PHOTO_END → 지상국 NACK(빠진 목록) → 남은 것만 다시.
+   조각마다 ACK를 기다리던 방식(약 220 B/s)보다 3배 이상 빠름. LOS면 멈추고 다음 패스에 빠진 것부터 */
+static void downlink_photo(photo_slot_t *ph)
+{
+    const uint8_t *src = ph->codec == P3_CODEC_JPEG ? ph->jpeg + ph->jpeg_hdr : (ph->codec == P3_CODEC_RLE ? ph->comp : ph->img);
+    int chunks = (ph->bytes + P3_CHUNK_DATA - 1) / P3_CHUNK_DATA, c, round, t, w;
+    uint8_t p[P3_MAX_PAYLOAD];
+    uint32_t t0 = ms_now();
+    if (chunks > P3_DL_MAX_CHUNKS) chunks = P3_DL_MAX_CHUNKS;
+    if (!ph->dl_started) {
+        memset(ph->miss, 0, sizeof(ph->miss));
+        for (c = 0; c < chunks; c++) ph->miss[c >> 3] |= (uint8_t)(1u << (c & 7));
+        ph->dl_started = 1;
+    }
+    LOGI("DOWNLINK_START photo=%u %s %u B, %d chunks (%d to send)", ph->id,
+         ph->codec == P3_CODEC_JPEG ? "JPEG" : ph->codec == P3_CODEC_RLE ? "RLE" : "RAW", ph->bytes, chunks, nack_count(ph, chunks));
+    p[0] = ph->id;
+    p[1] = ph->codec == P3_CODEC_JPEG ? P3_FULL_W : P3_PHOTO_W;
+    p[2] = ph->codec == P3_CODEC_JPEG ? P3_FULL_H : P3_PHOTO_H;
+    p[3] = (uint8_t)chunks; p[4] = ph->codec; p3_put_u16(&p[5], ph->bytes); p[7] = ph->jpeg_q;
+    radio_send_plain(P3_T_PHOTO_INFO, p, 8);
+    for (round = 0; round < 6; round++) {
+        int got = 0, left;
+        for (c = 0; c < chunks; c++) {
+            uint16_t off = (uint16_t)(c * P3_CHUNK_DATA), n = (uint16_t)(ph->bytes - off);
+            if (!(ph->miss[c >> 3] & (1u << (c & 7)))) continue;
+            if (!(xEventGroupGetBits(g_ev) & EV_PASS)) { LOGW("DOWNLINK_PAUSED LOS photo=%u (%d chunks left, next pass)", ph->id, nack_count(ph, chunks)); return; }
+            if (n > P3_CHUNK_DATA) n = P3_CHUNK_DATA;
+            p[0] = ph->id; p[1] = (uint8_t)c;
+            memcpy(&p[2], &src[off], n);
+            radio_send_plain(P3_T_PHOTO_CHUNK, p, (uint8_t)(2 + n));
+            alive(EV_ALIVE_DOWN, TN_DOWN);
+        }
+        for (t = 0; t < 3 && !got; t++) {                   /* END → NACK (최대 3번) */
+            xSemaphoreTake(s_nack_sem, 0);
+            p[0] = ph->id;
+            radio_send_plain(P3_T_PHOTO_END, p, 1);
+            for (w = 0; w < 6 && !got; w++) {
+                if (xSemaphoreTake(s_nack_sem, pdMS_TO_TICKS(100)) == pdTRUE && s_nack_id == ph->id) got = 1;
+                alive(EV_ALIVE_DOWN, TN_DOWN);
+            }
+        }
+        if (!got) { LOGW("DOWNLINK_NO_NACK photo=%u (ground off / radio?) -> retry next pass", ph->id); g_sat.radio_retry++; return; }
+        memcpy(ph->miss, s_nack_map, sizeof(ph->miss));
+        for (c = chunks; c < P3_DL_MAX_CHUNKS; c++) ph->miss[c >> 3] &= (uint8_t)~(1u << (c & 7));
+        left = nack_count(ph, chunks);
+        if (!left) {
+            LOGI("DOWNLINK_DONE photo=%u %u B in %lums (%d round%s)", ph->id, ph->bytes, (unsigned long)(ms_now() - t0), round + 1, round ? "s" : "");
+            g_sat.photos_down++;
+            slot_free(ph);                                 /* 칸 반납 */
+            return;
+        }
+        LOGI("DOWNLINK_RESEND photo=%u missing=%d", ph->id, left);
+    }
+    LOGW("DOWNLINK_GIVEUP photo=%u after 6 rounds (radio noisy?) -> next pass", ph->id);
+}
+
 static void downlink_task(void *a)
 {
     (void)a;
+    vPortTaskUsesFPU();                                    /* JPEG 압축이 float을 씀 (configUSE_TASK_FPU_SUPPORT 1) */
     for (;;) {
         int i, sent = 0;
         EventBits_t b = xEventGroupWaitBits(g_ev, EV_PASS, pdFALSE, pdTRUE, pdMS_TO_TICKS(50));
@@ -642,34 +777,18 @@ static void downlink_task(void *a)
             vTaskSuspend(NULL);                                /* 무선 잠금을 안 잡은 안전한 지점에서 멈춤 → 해제 때 resume */
             continue;
         }
+        for (i = 0; i < PHOTO_SLOTS; i++) photo_jpeg_if_ready(&g_photo[i], i);   /* 패스 전에 미리 압축 */
         if (!(b & EV_PASS) || g_sat.mode == P3_MODE_SAFE) continue;
         for (i = 0; i < PHOTO_SLOTS && !sent; i++) {
             photo_slot_t *ph = &g_photo[i];
-            uint8_t c, chunks, p[P3_MAX_PAYLOAD];
-            const uint8_t *src;
             if (!ph->used || !ph->complete || !ph->confirmed) continue;
+            if (ph->full_req && !ph->full_done) {
+                if (ms_now() - ph->full_req_ms < 8000) continue;   /* 고화질 오는 중: 8초까지 기다림 */
+                LOGW("FULL_PHOTO_TIMEOUT id=%u -> send 32x24", ph->id);
+                ph->full_req = 0;
+            }
             if (!ph->packed) photo_pack(ph);
-            src = ph->codec == P3_CODEC_RLE ? ph->comp : ph->img;
-            chunks = (uint8_t)((ph->bytes + P3_CHUNK_DATA - 1) / P3_CHUNK_DATA);
-            LOGI("DOWNLINK_START photo=%u from chunk %u/%u", ph->id, ph->next_chunk, chunks);
-            p[0] = ph->id; p[1] = P3_PHOTO_W; p[2] = P3_PHOTO_H; p[3] = chunks; p[4] = ph->codec; p3_put_u16(&p[5], ph->bytes);
-            radio_send_plain(P3_T_PHOTO_INFO, p, 7);
-            for (c = ph->next_chunk; c < chunks; c++) {
-                uint16_t off = (uint16_t)c * P3_CHUNK_DATA, n = ph->bytes - off;
-                if (n > P3_CHUNK_DATA) n = P3_CHUNK_DATA;
-                if (!(xEventGroupGetBits(g_ev) & EV_PASS)) { LOGW("DOWNLINK_PAUSED LOS at chunk %u (resume from here next pass)", c); break; }
-                p[0] = ph->id; p[1] = c;
-                memcpy(&p[2], &src[off], n);
-                if (!radio_send_reliable(P3_T_PHOTO_CHUNK, p, (uint8_t)(2 + n), 0)) break;
-                alive(EV_ALIVE_DOWN, TN_DOWN);
-            }
-            ph->next_chunk = c;                                /* 이어 보내기 */
-            if (c == chunks) {
-                LOGI("DOWNLINK_DONE photo=%u", ph->id);
-                g_sat.photos_down++;
-                ph->next_chunk = 0;
-                slot_free(ph);                                 /* 칸 반납 */
-            }
+            downlink_photo(ph);
             sent = 1;
         }
         if (!sent) vTaskDelay(pdMS_TO_TICKS(100));            /* 패스 중 보낼 사진이 없으면 쉼 (안 쉬면 CPU 독점 → CLI 등 낮은 task 굶음) */
@@ -720,7 +839,8 @@ void app_start(void)
     s_tc_q       = xQueueCreate(8, sizeof(tc_t));
     s_tm_mb      = xMessageBufferCreate(128);
     s_tm_mb_lock = xSemaphoreCreateMutex();
-    configASSERT(g_alert_q && g_power_mbox && g_ev && g_photo_free && s_fire_q && s_cand_q && s_tc_q && s_tm_mb && s_tm_mb_lock);
+    s_nack_sem   = xSemaphoreCreateBinary();
+    configASSERT(g_alert_q && g_power_mbox && g_ev && g_photo_free && s_fire_q && s_cand_q && s_tc_q && s_tm_mb && s_tm_mb_lock && s_nack_sem);
 
     radio_init();
     link_hw_init();

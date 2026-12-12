@@ -73,7 +73,7 @@ int p3_parser_feed(p3_parser_t *p, uint8_t b)
 int p3_needs_ack(uint8_t type)
 {
     switch (type) {
-    case P3_T_ALERT: case P3_T_SAT_FAULT: case P3_T_PHOTO_CHUNK:
+    case P3_T_ALERT: case P3_T_SAT_FAULT:   /* PHOTO_CHUNK은 12/12부터 ACK 없이 연달아 → 끝에 PHOTO_END/NACK */
     case P3_T_CMD: case P3_T_BEACON: case P3_T_LOS:
         return 1;
     default:

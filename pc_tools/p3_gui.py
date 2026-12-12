@@ -265,7 +265,19 @@ class Gui:
         r = self.photos.feed(s)
         if r:
             status, img, pid = r
-            if img is not None:
+            if img is not None and img[:2] == bytes([0xFF, 0xD8]):      # 12/12: 160x120 JPEG (Zybo가 압축)
+                stamp = datetime.datetime.now().strftime("%H%M%S")
+                with open(os.path.join(PHOTO_DIR, "gui_photo%s_%s.jpg" % (pid, stamp)), "wb") as f: f.write(img)
+                try:
+                    from PIL import Image, ImageTk
+                    import io
+                    im = Image.open(io.BytesIO(img)).convert("RGB").resize((W * 6, H * 6), Image.LANCZOS)
+                    pi = ImageTk.PhotoImage(im)
+                    self.img_refs["last"] = pi; self.ph.config(image=pi, text="", width=W * 6, height=H * 6)
+                    self.log("사진 %s 도착 (%s)" % (pid, status), "ok")
+                except Exception as e:
+                    self.log("사진 %s JPEG 표시 실패: %s (pip install pillow)" % (pid, e), "safe")
+            elif img is not None:
                 png, pi = photo_image(img, 6)
                 with open(os.path.join(PHOTO_DIR, "gui_photo%s_%s.png" % (pid, datetime.datetime.now().strftime("%H%M%S"))), "wb") as f: f.write(png)
                 self.img_refs["last"] = pi; self.ph.config(image=pi, text="", width=W * 6, height=H * 6)

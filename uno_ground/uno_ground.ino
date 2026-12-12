@@ -42,6 +42,7 @@ static uint8_t txSeq, waitType, waitSeq;
 static uint8_t passBlockedLevel = HIGH;      /* 포토인터럽터가 가려졌을 때의 출력 레벨 ('pol' 명령으로 반전) */
 static uint8_t inPass, satMode = 0xFF, lastFault;
 static uint16_t rxFrames, crcErr, acksOk, acksFail;
+static uint8_t dlId = 0xFF, dlChunks, dlGot[P3_NACK_BYTES];   /* 12/12: 받는 중인 사진과 받은 조각 bit (PHOTO_END에 NACK으로 답) */
 static uint32_t lastSatHb;
 /* 한 바퀴 시간: 포토인터럽터 인터럽트 시각으로 계산 (무선 재전송 지연과 무관) */
 static volatile uint32_t edgeMs;            /* ISR: 마지막으로 신호가 바뀐 시각 */
@@ -187,8 +188,25 @@ static void handle(const p3_frame_t *f)
     logBegin(F("INF")); Serial.print(F("PHOTO_INFO id=")); Serial.print(f->payload[0]);
     Serial.print(F(" chunks=")); Serial.print(f->payload[3]);
     if (f->len >= 7) { Serial.print(F(" codec=")); Serial.print(f->payload[4]); Serial.print(F(" bytes=")); Serial.print(p3_get_u16(&f->payload[5])); }
+    if (f->len >= 8) { Serial.print(F(" w=")); Serial.print(f->payload[1]); Serial.print(F(" h=")); Serial.print(f->payload[2]); Serial.print(F(" q=")); Serial.print(f->payload[7]); }
     logEnd();
+    if (f->payload[0] != dlId) { dlId = f->payload[0]; memset(dlGot, 0, sizeof(dlGot)); }   /* 같은 id면 이어 받기 */
+    dlChunks = f->payload[3];
     break;
+  case P3_T_PHOTO_END: {                                    /* 위성이 조각을 다 보냄 → 빠진 조각 bitmap으로 답 */
+    uint8_t p[1 + P3_NACK_BYTES], i, miss = 0;
+    p[0] = f->payload[0];
+    for (i = 0; i < P3_NACK_BYTES; i++) {
+      uint8_t m = (f->payload[0] == dlId) ? (uint8_t)~dlGot[i] : 0xFF;
+      uint8_t base = (uint8_t)(i * 8), k;
+      for (k = 0; k < 8; k++) if (f->payload[0] == dlId && base + k >= dlChunks) m &= (uint8_t)~(1u << k);   /* 없는 조각 번호는 0 */
+      p[1 + i] = m;
+      for (k = 0; k < 8; k++) if (m & (1u << k)) miss++;
+    }
+    radioSendSeq(P3_T_PHOTO_NACK, ++txSeq, p, sizeof(p));
+    logBegin(F("INF")); Serial.print(F("PHOTO_END id=")); Serial.print(f->payload[0]); Serial.print(F(" missing=")); Serial.print(miss); logEnd();
+    break;
+  }
   case P3_T_TM: {                                           /* 위성 상태 보고 1초마다 → PC GUI가 읽음 */
     const uint8_t *p = f->payload;
     lastSatHb = millis();
@@ -206,6 +224,7 @@ static void handle(const p3_frame_t *f)
     break;
   }
   case P3_T_PHOTO_CHUNK:
+    if (f->payload[0] == dlId && f->payload[1] < P3_DL_MAX_CHUNKS) dlGot[f->payload[1] >> 3] |= (uint8_t)(1u << (f->payload[1] & 7));
     xSemaphoreTake(logMutex, portMAX_DELAY);
     Serial.print(F("PHOTO_CHUNK id=")); Serial.print(f->payload[0]); Serial.print(F(" idx=")); Serial.print(f->payload[1]);
     Serial.print(F(" data=")); printHex(&f->payload[2], f->len - 2); Serial.println();
@@ -391,8 +410,8 @@ void setup()
   xTimerStart(satTimer, 0);
   /* attachInterrupt는 PassTask 시작 시 수행: 스케줄러 시작 전에 ISR이 yield하면 리셋 루프 */
 
-  if (xTaskCreate(RadioTask, "Radio", 180, NULL, 2, NULL) != pdPASS ||
-      xTaskCreate(PassTask, "Pass", 220, NULL, 2, NULL) != pdPASS) {
+  if (xTaskCreate(RadioTask, "Radio", 200, NULL, 2, NULL) != pdPASS ||
+      xTaskCreate(PassTask, "Pass", 160, NULL, 2, NULL) != pdPASS) {
     Serial.println(F("[GND][ERR] OUT_OF_RAM creating tasks -> E-UNO-RAM")); for (;;);
   }
   /* 부팅 점검: RGB 순서대로, 부저 짧게 */

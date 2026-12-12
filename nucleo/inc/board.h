@@ -121,6 +121,9 @@ int  sccb_write(uint8_t reg, uint8_t val);     /* 0 = ACK */
 int  sccb_read(uint8_t reg, uint8_t *val);
 void cam_set_colorbar(int on);
 int  cam_set_profile(int qvga);               /* 1 = 320x240, 0 = 160x120. 0 = 성공 */
+void cam_full_begin(void);                    /* FIFO 처음부터 다시 읽기 (같은 프레임, 캡처 멈춘 동안) */
+void cam_full_read(uint8_t *buf, uint32_t n); /* FIFO에서 n 바이트 (RGB565 [상위, 하위] 순서 그대로) */
+extern volatile uint8_t g_full_req, g_full_id;
 /* 캡처 상태 기계 (VSYNC 때 호출) */
 void cam_arm(void);           /* 다음 프레임 잡기 시작 */
 int  cam_capture_done(void);

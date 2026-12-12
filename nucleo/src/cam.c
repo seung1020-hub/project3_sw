@@ -91,6 +91,7 @@ static const uint8_t s_regs[][2] = {
     {0x70, 0x3A}, {0x71, 0x35}, {0x72, 0x22}, {0x73, 0xF2}, {0xA2, 0x02},   /* 1/4 축소 */
     {0xB0, 0x84}, {0x4F, 0x80}, {0x50, 0x80}, {0x51, 0x00}, {0x52, 0x22},   /* 색 행렬 */
     {0x53, 0x5E}, {0x54, 0x80}, {0x58, 0x9E}, {0x13, 0xE7}, {0x6F, 0x9F}, {0x42, 0x00}
+    /* 노출: 자동 기본값. 바꿀 때는 실행 중 'reg w 24 38' / 'reg w 25 28' / 'reg w 26 71' (AEW/AEB/VPT, 낮을수록 어둡게) */
 };
 
 int cam_init(void)
@@ -300,6 +301,19 @@ int cam_read_frame(frame_result_t *res)
     g_cam.frames_ok++;
     return 0;
 }
+
+/* 고화질 사진 (12/12): 방금 읽은 프레임을 FIFO 처음부터 다시 읽음. WEN=0이고 다음 촬영을 안 걸었으면 그대로 남아 있음
+   (AL422B DRAM은 카메라 PCLK(WCK)이 계속 돌아서 지워지지 않음) */
+void cam_full_begin(void)
+{
+    int k;
+    PIN_LO(OE_PORT, OE_PIN);
+    PIN_LO(RRST_PORT, RRST_PIN);
+    for (k = 0; k < 8; k++) { RCLK_LO(); __NOP(); __NOP(); RCLK_HI(); __NOP(); __NOP(); }
+    RCLK_LO();
+    PIN_HI(RRST_PORT, RRST_PIN);
+}
+void cam_full_read(uint8_t *buf, uint32_t n) { while (n--) *buf++ = fifo_byte(); }
 
 /* 카메라 없이 점검할 때: 지구 띠 무늬 + 일정 시간마다 빨간 점 */
 void cam_sim_frame(frame_result_t *res, uint32_t t)
