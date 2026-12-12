@@ -23,6 +23,8 @@
  *   - 자동 부스트(boost on): 한 바퀴가 첫 바퀴보다 30% 넘게 느리거나 멈춘 것 같으면 PWM을 올림
  *   한 바퀴 돌 때마다 "LAP period=…" 출력 (지상국 값과 비교용)
  *
+ *  포토인터럽터 없이 시험: 'pass' = 패스 한 번 흉내, 'autopass N' = N초마다 흉내 (한 바퀴 N초처럼 동작)
+ *
  *  일식 (SunTask): 패스 시작(차광판이 가리기 시작) 시각을 기준으로
  *   ecl_start% 지점에서 태양 LED를 끄고 ecl_len% 동안 유지 (한 바퀴 시간은 직접 잰 값, 처음엔 40초)
  *
@@ -165,6 +167,19 @@ static void passIsr()
   if (w) taskYIELD();
 }
 
+/* 포토인터럽터 없이 시험: 'pass' 또는 'autopass N'이 ISR과 같은 "패스 시작"을 만듦 */
+static uint8_t autoPassSec;                    /* 0 = 끔 */
+static void fakePass()
+{
+  noInterrupts();
+  prevPassStartMs = passStartMs;
+  passStartMs = millis();
+  passFlag = 1;
+  interrupts();
+  xSemaphoreGive(passSem);
+  logs(F("PASS (simulated) at ms="), passStartMs);
+}
+
 static uint16_t msToTicks(uint32_t ms) { return (uint16_t)(ms / portTICK_PERIOD_MS); }
 
 /* 일식: 패스 시작을 기준으로 시각 계산 → vTaskDelayUntil로 정확히 끄고 켬 */
@@ -259,6 +274,7 @@ static void ButtonTask(void *)
     uint8_t b = digitalRead(PIN_BTN);
     if (prev == HIGH && b == LOW) setScenario(scenario + 1);
     prev = b;
+    if (autoPassSec && millis() - passStartMs >= (uint32_t)autoPassSec * 1000UL) fakePass();
     if (passFlag) { passFlag = 0; onPassStart(); }
     if (boostOn && curSpeed > 0 && expectMs && boost < 100) {    /* 판이 너무 안 옴 = 멈춤 의심 */
       uint32_t ref = max((uint32_t)passStartMs, lastStallMs);
@@ -272,6 +288,7 @@ static void ButtonTask(void *)
       if (!strcmp(line, "help")) {
         Serial.println(F("help | s 0..5 (5=random) | fire N (random sec) | speed 0..255 | stop | dir f/r | lap | back | lapspeed N"));
         Serial.println(F("kick N (ms, 0=off) | min N | boost on/off | find | sun on/off/auto | ecl START% LEN% | pol | status"));
+        Serial.println(F("no photointerrupter: pass (one fake pass) | autopass N (fake pass every N s, 0=off)"));
       }
       else if (line[0] == 's' && line[1] == ' ') setScenario((uint8_t)atoi(line + 2));
       else if (!strncmp(line, "fire ", 5)) { fireSec = (uint8_t)constrain(atoi(line + 5), 1, 250); setScenario(SCEN_RANDOM); logs(F("FIRE random every sec="), fireSec); }
@@ -298,6 +315,12 @@ static void ButtonTask(void *)
         eclStartPct = (uint8_t)atoi(line + 4);
         if (sp) eclLenPct = (uint8_t)atoi(sp + 1);
         logs(F("ECLIPSE start%="), eclStartPct); logs(F("ECLIPSE len%="), eclLenPct);
+      }
+      else if (!strcmp(line, "pass")) fakePass();
+      else if (!strncmp(line, "autopass ", 9)) {
+        autoPassSec = (uint8_t)constrain(atoi(line + 9), 0, 250);
+        if (autoPassSec) fakePass();                             /* 지금을 첫 패스로 */
+        logs(F("AUTOPASS every sec (0=off)="), autoPassSec);
       }
       else if (!strcmp(line, "pol")) { passBlockedLevel = !passBlockedLevel; logs(F("PHOTO polarity blocked_level="), passBlockedLevel); }
       else if (!strcmp(line, "status")) {
