@@ -43,7 +43,7 @@
  [Nucleo 카메라] --UART 115200--> [Zybo 두뇌 PS+PL] --HC-12 무선 9600--> [지상국 Uno] --USB--> [PC 모니터]
                                         |
                           [EPS 전력 Uno] --UART 9600
- [테스트베드 Uno]  회전판 모터 + 산불 LED 3개 (다른 보드와 통신 안 함)
+ [테스트베드 Uno]  회전판 모터 + 태양 LED 4개 + 산불 LED 3개 (다른 보드와 통신 안 함)
 ```
 
 | 보드 | 역할 | 올리는 파일 | 디버그 로그 보는 곳 |
@@ -143,22 +143,20 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | A1 / A2 / A3 | RGB LED R / G / B (220 Ω) |
 | D4 / D6 / A0 | 버튼1 SAFE 해제 / 버튼2 SAFE 진입 / 버튼3 사진 다시 받기 (버튼 반대쪽 GND) |
 
-### 2.5 테스트베드 Uno
+### 2.5 테스트베드 Uno (최종, 12/12)
 | Uno | 연결 |
 |---|---|
-| D5 | 모터 드라이버 ENA (모터 1) |
-| D7 / D8 | IN1 / IN2 |
-| D6 | 모터 드라이버 ENB (모터 2) — v1.1부터 |
-| D12 / D13 | IN3 / IN4 (모터 2) — v1.1부터 |
-| D9 / D10 / D11 | 산불 LED A / B / C (220 Ω) |
+| D5 | 모터 드라이버 ENA (점퍼 캡 빼고, ENA–GND 10 kΩ 권장) |
+| D7 / **A1** | IN1 / IN2 (A1을 디지털 출력으로) |
+| D3, D6, D12, A0 | 태양 LED 4개 (각 330 Ω) |
+| D9 / D10 / D11 | 산불 LED A / B / C (각 330 Ω) |
 | D4 | 시나리오 버튼 (반대쪽 GND) |
-| D2 | 포토인터럽터 OUT (지상국 D2와 같은 신호선을 함께 연결) — v1.1부터 |
-| D3 | 태양 LED (220 Ω, 밝은 LED면 트랜지스터 경유) — v1.1부터 |
+| D2 | 포토인터럽터 DO (지상국 D2와 같은 신호선을 함께 연결). 가려지면 태양 LED만 꺼짐 |
 | 모터 드라이버 전원 | 별도 전원(배터리/어댑터), GND는 Uno와 공통 |
 
-자세한 배선(모터 2개, 산불 LED 공중 배선, 태양 LED 트랜지스터)은 `uno_testbed/WIRING.md`.
+자세한 배선(모터 1개 IN2=A1, 태양 LED 4개 D3/D6/D12/A0, 산불 LED D9~D11, 포토인터럽터 D2)은 `uno_testbed/WIRING.md`.
 
-v1.1 무대 Uno 명령: `kick N`, `min N`, `find`, `boost on|off`, `dir f|r`, `s 0~5`(5 = 랜덤 산불, 켤 때 기본), `fire N`, `lap`(차광판이 다시 가리면 정지, 처음엔 차광판까지), `back`(반대 방향으로 같은 방식), `lapspeed N`, `sun on|off|auto`, `ecl 시작% 길이%`(일식 구간, 기본 50 35), `pol`(포토인터럽터 극성 반전). 지상국 `lapreset`, 패스가 끝날 때마다 `LAP period=… pass=… avg=… n=…` 출력.
+무대 Uno 명령: `sun on|off`, `s 0~4`(0 없음, 1 A, 2 B, 3 C, 4 모두), `jog N`(약 0.3초), `speed N`(0~255), `run N`(모터 + 태양), `stop`, `all off`, `status`, `help`. 버튼 D4 = 다음 산불 위치.
 
 ---
 
@@ -207,7 +205,7 @@ v1.1 무대 Uno 명령: `kick N`, `min N`, `find`, `boost on|off`, `dir f|r`, `s
 | Nucleo (카메라 없음) | `CAM_SCCB_NO_ACK ... -> E-NUC-CAM1`, `CAM_FALLBACK_SIM` | `snap` | 가짜 지구 사진이 나옴 (나머지 시스템 점검 가능) |
 | EPS | `SELFTEST ldr=...`, LED 전부 한 번 켜짐 | `status`, 센서 가리기 | 가리면 `ECLIPSE (dark)`. 안 바뀌면 `thr 숫자`로 기준 조절 |
 | 지상국 | RGB 빨→초→파, 부저 삑, `SELFTEST photointerrupter_pin=` | `status` 하면서 포토인터럽터 가리기, `at` | photo_pin 값이 바뀜, `HC12_AT reply='OK'` |
-| 테스트베드 | 산불 LED A→B→C 한 번씩, 모터 천천히 가속 | `s 1`, `s 4`, `speed 100`, `stop` | LED/모터 반응 |
+| 테스트베드 | 켜면 모두 꺼짐, 배너 `P3 TESTBED` | `sun on`(포토인터럽터 가리면 꺼짐), `s 1`, `s 4`, `jog 120`, `speed 120`, `stop` | LED/모터 반응 |
 | Zybo | `UART_LITE HC12/NUC/EPS ready`, `APP_START 7 tasks + 2 timers`, LD5 흰색 깜빡 → 초록 | `status`, `hc12 at`, `fault` → `clear` | `HC12_AT_OK`, `fault` 후 0.5초 안에 **LD3 켜짐**, `PL_WATCHDOG_EXPIRED`, `clear`로 꺼짐 |
 
 > Zybo만 켜면 `NUC_NOT_CONNECTED`, `EPS_NOT_CONNECTED` 경고가 10초마다 나옵니다. 정상입니다.
@@ -271,7 +269,7 @@ v1.1 무대 Uno 명령: `kick N`, `min N`, `find`, `boost on|off`, `dir f|r`, `s
 | Nucleo | `help` `status` `tasks` `cam` `cam bar on/off` `cam sim on/off` `snap` `thr <min> <margin> [pixels]` `fire` `ping` `reg r <hex>` `reg w <hex> <hex>` `log 0~3` `meas reset` |
 | 지상국 | `help` `status` `beacon` `los` `clear` `safe` `down` `ping` `at` `pol` |
 | EPS | `help` `status` `thr <0~1023>` `sun` `dark` `auto` `batt <0~100>` |
-| 테스트베드 | `help` `s 0~4` `speed 0~255` `stop` `status` |
+| 테스트베드 | `help` `sun on/off` `s 0~4` `jog N` `speed 0~255` `run N` `stop` `all off` `status` |
 | 통합 모니터 | 보드태그 + 명령: `nuc status`, `zyb fault`, `gnd clear`, `eps dark`, `tst s 1` / `ports` / `quit` |
 
 **v1.1에서 추가된 명령**

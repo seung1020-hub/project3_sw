@@ -90,7 +90,7 @@ Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. �
 | 지상국 | 부저 | `buz 0|1|2` (기본 0 끔) | 시험 중 소음 |
 | PC | GUI 사진 네모 확대 | JPEG 표시·저장, 32x24는 부드럽게 확대 | |
 
-무대 Uno 최종 코드 (21:05, 팀에서 받은 `uno_testbed_A1_D2_log.ino`로 교체): 모터 1개(ENA D5, IN1 D7, **IN2 A1**), 태양 LED 4개(D3/D6/D12/A0), 산불 LED 3개(D9/D10/D11, `s 0~4`, 버튼 D4), 포토인터럽터 D2가 가려지면 태양 LED만 끔. Task 4개(Motor·Sun·Fire·USB) + queue 3개. 명령 `run N` / `speed N` / `jog N` / `stop` / `sun on|off` / `all off` / `status`. 컴파일 확인(플래시 12 KB, RAM 447 B), `prebuilt/uno_testbed.hex` 갱신. 보드 동작은 아직 이 PC에서 확인 안 함. `uno_testbed/WIRING.md`는 이전(모터 2개) 배선이라 다시 써야 함.
+무대 Uno 최종 코드 (21:05, 팀에서 받은 `uno_testbed_A1_D2_log.ino`로 교체): 모터 1개(ENA D5, IN1 D7, **IN2 A1**), 태양 LED 4개(D3/D6/D12/A0), 산불 LED 3개(D9/D10/D11, `s 0~4`, 버튼 D4), 포토인터럽터 D2가 가려지면 태양 LED만 끔. Task 4개(Motor·Sun·Fire·USB) + queue 3개. 명령 `run N` / `speed N` / `jog N` / `stop` / `sun on|off` / `all off` / `status`. 컴파일 확인(플래시 12 KB, RAM 447 B), `prebuilt/uno_testbed.hex` 갱신. 보드 동작은 아직 이 PC에서 확인 안 함. `uno_testbed/WIRING.md`도 새 배선으로 다시 씀.
 
 남은 것: 노출(OV7670 AEC 목표 `reg w 24/25/26`)은 어두운 무대에서 다시 맞춤. 지상국 Uno RAM 여유가 적음(부팅 후 ~460 B, Pass 스택 여유 35 B) → 지상국에 기능 추가 시 주의. USB 허브 점검. `project3_sw_boards`(다른 PC 묶음)에는 Nucleo 카메라 수정까지만 반영됨.
 
