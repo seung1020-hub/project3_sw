@@ -81,10 +81,17 @@ class Link(threading.Thread):
     """지상국 Uno 시리얼 (또는 --demo 가짜 위성)"""
     def __init__(self, port, q):
         super().__init__(daemon=True); self.q = q; self.demo = port == "--demo"
+        self.port = port
+        # P3_GUI_LOG=파일 경로를 주면 받은 줄·보낸 명령을 "시각 포트 줄" 형식으로 남김 (p3_bridge 로그와 같은 형식)
+        self.rawlog = open(os.environ["P3_GUI_LOG"], "a", encoding="utf-8") if os.environ.get("P3_GUI_LOG") else None
         if not self.demo:
             import serial
             self.ser = serial.Serial(port, 115200, timeout=0.1)
+    def _raw(self, tag, s):
+        if self.rawlog:
+            self.rawlog.write("%s %s %s\n" % (datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3], tag, s)); self.rawlog.flush()
     def send(self, cmd):
+        self._raw("SEND " + self.port, cmd)
         self.q.put(("tx", cmd))
         if not self.demo: self.ser.write((cmd + "\r\n").encode())
         else: self._demo_cmd(cmd)
@@ -96,7 +103,7 @@ class Link(threading.Thread):
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 s = line.decode("utf-8", "replace").strip()
-                if s: self.q.put(("rx", s))
+                if s: self._raw(self.port, s); self.q.put(("rx", s))
     # ---- 보드 없이 화면 확인 ----
     def _demo_cmd(self, cmd):
         if cmd == "fault": self.d["fault_at"] = time.time() + 0.6
@@ -147,9 +154,10 @@ class Gui:
 
     def _build_ops(self):
         top = ttk.Frame(self.ops); top.pack(fill="x")
-        for i in range(4): top.columnconfigure(i, weight=1)
+        for i in range(5): top.columnconfigure(i, weight=1)
         self.c_mode = self._card(top, "위성 모드", 0); self.c_batt = self._card(top, "배터리", 1)
-        self.c_fire = self._card(top, "확정 산불", 2); self.c_tm = self._card(top, "마지막 TM", 3)
+        self.c_light = self._card(top, "조도센서 (EPS, 기준 300)", 2)
+        self.c_fire = self._card(top, "확정 산불", 3); self.c_tm = self._card(top, "마지막 TM", 4)
         mid = ttk.Frame(self.ops); mid.pack(fill="both", expand=True, pady=6)
         left = ttk.Frame(mid, width=230); left.pack(side="left", fill="y")
         ttk.Label(left, text="배터리 추이", font=("Malgun Gothic", 10, "bold")).pack(anchor="w")
@@ -239,6 +247,10 @@ class Gui:
         self.c_mode.config(text=MODES.get(mode, "?"), fg=MODE_COLOR.get(mode, "#333"))
         self.c_batt.config(text="%d %%" % kv.get("batt", 0), fg="#c62828" if kv.get("batt", 0) < 20 else "#222")
         self.c_fire.config(text=str(kv.get("fire", 0)))
+        if "ldr" in kv:                                   # 12/15: TM 끝에 조도센서 값 (EPS analogRead, 300 미만 = 일식)
+            dark = kv.get("flags", 0) & 1
+            self.c_light.config(text="%d  %s" % (kv["ldr"], "어두움" if dark else "밝음"), fg="#1565c0" if dark else "#e69500")
+        else: self.c_light.config(text="(지상국 펌웨어 구버전)", fg="#999")
         self.batt.append(kv.get("batt", 0)); self.draw_batt()
         fl = kv.get("flags", 0)
         self.comm.config(text="패스 중 : %s\n일식    : %s\nNucleo  : %s\nEPS     : %s\n재전송  : %d\nCRC오류 : %d\n사진 칸 : %d (이어보낼 조각 %d)\n가동    : %d s" % (

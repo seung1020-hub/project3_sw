@@ -85,6 +85,10 @@ void app_set_mode(uint8_t mode, const char *why)
 
 static const UBaseType_t s_prio[16] = { 0, 5, 4, 3, 4, 2, 1, 3, 3, 3, 2 };   /* task 번호별 원래 우선순위 */
 static uint8_t s_sup_raised;
+/* 12/14 flatsat: PL watchdog 고장은 ISR이 SAT_FAULT를 ACK 없이 한 번 바로 씀 → 다른 task가 보내던 프레임과 섞이면 CRC 오류로 놓침 (3번 중 1번).
+   Supervisor가 무선 잠금을 잡고 ACK 받는 방식으로 한 번 더 보냄 (지상국은 같은 reason이면 화면에 한 번만 표시) */
+static volatile uint8_t s_fault_resend;
+static uint32_t s_fault_ms;
 static const EventBits_t s_alive_bit[16] = {
     0, EV_ALIVE_RADIO, EV_ALIVE_NUC, EV_ALIVE_EPS, EV_ALIVE_ALERT, EV_ALIVE_DOWN, EV_ALIVE_CLI, EV_ALIVE_ANA, EV_ALIVE_TC
 };
@@ -146,6 +150,7 @@ void app_enter_safe(uint8_t reason)
     m.type = P3_T_SAT_FAULT; m.len = 2; m.p[0] = reason; m.p[1] = g_sat.fault_detail; m.t0 = ms_now();
     if (reason != P3_FAULT_WDT)           /* WDT는 ISR이 이미 보냄 (Alert task가 멈춰 있을 수 있음) */
         xQueueSendToFront(g_alert_q, &m, 0);
+    else { s_fault_ms = m.t0; s_fault_resend = 1; }       /* + Supervisor가 ACK 받는 방식으로 한 번 더 */
 }
 
 void app_clear_safe(const char *who)
@@ -629,6 +634,7 @@ static void tm_task(void *a)
         p3_put_u16(&p[P3_TM_ALERT_MAX], (uint16_t)(g_sat.alert_max_ms > 65535 ? 65535 : g_sat.alert_max_ms));
         p[P3_TM_FEATURES] = g_sat.features;
         p[P3_TM_PHOTO_NEXT] = next;
+        p[P3_TM_LIGHT] = g_sat.power_light_hi;              /* 12/15: 지상 관제에서 조도센서 값 보기 */
         radio_send_plain(P3_T_TM, p, P3_TM_LEN);
     }
 }
@@ -652,6 +658,19 @@ static void supervisor_task(void *a)
 
         /* SAFE 중 원인 task를 아직 못 찾았으면 다시 (task별 watchdog 채널이 늦게 올라온 경우) */
         if (g_sat.mode == P3_MODE_SAFE && g_sat.fault_reason == P3_FAULT_WDT && !g_sat.fault_detail) safe_reschedule();
+
+        /* PL watchdog 고장 알림 다시 보내기 (ACK·재전송). 원인 task는 이미 멈춰 있고 Downlink도 쉼 */
+        if (s_fault_resend) {
+            uint8_t p[2];
+            s_fault_resend = 0;
+            p[0] = P3_FAULT_WDT; p[1] = g_sat.fault_detail;
+            if (g_sat.mode == P3_MODE_SAFE && radio_send_reliable(P3_T_SAT_FAULT, p, 2, 1)) {
+                uint32_t lat = ms_now() - s_fault_ms;
+                if (lat > g_sat.alert_max_ms) g_sat.alert_max_ms = lat;
+                g_sat.alerts_sent++;
+                LOGI("ALERT_DELIVERED SAT_FAULT latency=%lums (ACK, after ISR notice)", (unsigned long)lat);
+            } else if (g_sat.mode == P3_MODE_SAFE) g_sat.alerts_failed++;
+        }
 
         /* 2) heartbeat 감시 (한 번 연결된 보드만) */
         if (g_sat.nuc_seen && ms_now() - g_sat.nuc_last_hb_ms > P3_HB_PERIOD_MS * P3_HB_MISS_LIMIT + 50) {

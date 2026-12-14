@@ -6,6 +6,8 @@
 |---|---|
 | v1.0 | 팀 원본 (기준) |
 | v1.x | 성능 확인 + 기능 변경. 실제 센서·통신 값을 확인하고 기준값을 정함. 대부분 정지 시험(모든 보드 PC USB), 회전 시험은 Zybo USB 하나만 연결하고 한 바퀴씩 |
+| v1.2 | (팀 zip, 12/15 조연진) Nucleo 카메라 DMA 읽기 시도 — 실제 보드에서 버그 3개로 아직 미반영 (v1.3 아래 참고) |
+| v1.3 | 위성 몸체 조립 + 보조배터리 운용 확인 (브랜치 `v1.3`, 12/15). AS5600 테스트베드, TM 조도 칸, SAT_FAULT 재전송, Zybo QSPI 부팅 |
 | v2.0 | 최종 시스템: v1.x와 같은 기능을 PC 선 없이 운용 (연속 회전, 보조배터리, Zybo SD 부팅) |
 
 ## v1.0 팀 원본
@@ -121,6 +123,34 @@ Zybo 빌드 통과(Vivado/Vitis 2022.2, 12/11): 결과물은 `prebuilt/zybo`. �
 | PC | 로그 모니터 | 카메라 튜닝 툴 (실시간 사진, 빨간 판정 표시, 기준값 슬라이더, 기록 저장) | 센서 값 확인 시간 단축 |
 
 v1.x 시험: 카메라 기준값·오탐률, EPS 조도값 한 바퀴 기록, HC-12 성능, Nucleo Polled loop ↔ FreeRTOS, Zybo 기능 끔 ↔ 켬 (FreeRTOS 적용 효과 측정)
+
+## v1.3 위성 조립 + 보조배터리 운용 (브랜치 `v1.3`, 12/15)
+
+완성본 아님 (조도 기준값·카메라 DMA·사진 화질 남음). 아래 12/14 Flatsat, 12/15 보조배터리 시험에서 확인.
+
+| 보드 | 12/12 판에서 바뀐 것 |
+|---|---|
+| Zybo | PL watchdog 고장 알림(SAT_FAULT)을 Supervisor가 ACK·재전송으로 한 번 더 보냄 (ISR 알림은 다른 프레임과 섞여 1/3 놓침 → 10/10). TM 23번째 바이트 = EPS 조도값/4. **QSPI 부팅** (`prebuilt/zybo/BOOT.BIN`, JP5 = QSPI) |
+| 지상국 Uno | TM 줄 끝에 `ldr=` (조도값). 옛 22 B TM도 받음 |
+| 테스트베드 Uno | **AS5600 각도 센서**로 교체: 패스 0°~27°, 일식 131°~257°(35 %) 각도 구간, `zero` / `zero mid`(지금 위치 = 패스 한가운데), `pass D`, `ecl A L`(EEPROM 저장). 산불 버튼 D4 = 1~3곳 무작위, 소화 버튼 A2. I2C 버스 복구. D2 = 지상국으로 패스 신호 출력 |
+| PC 관제 GUI | "조도센서" 카드. `P3_GUI_LOG=파일`이면 받은 줄을 로그로 남김 |
+| Nucleo | 변경 없음 (12/12 판). 팀 v1.2 DMA 코드는 실제 보드에서 ① 스케줄러 전 mutex로 1 ms 타이머 멈춤(12/12에 고친 버그) ② guard 2줄 세기가 안 끝나 정상 프레임 버림 ③ Capture 스택 128 부족 → 고화질 전송과 함께 다시 합칠 예정 |
+
+### Flatsat 시험 (12/14 21:45~22:16) — 4대 연결, 10분 연속 운용
+
+결과: `action item/측정_1214/flatsat_성능검증_1214.md`. 링크·경보·고장 복구·inv·race 모두 12/12과 같음, 10분 동안 리셋·메모리 누수 0. Zybo CPU 여유 94 % (5초마다 전체 사진 수신으로 NucRx 4.5 %).
+
+| # | 보드 | 증상 | 원인 | 수정 |
+|---|---|---|---|---|
+| 1 | Zybo | PL watchdog 고장 알림(SAT_FAULT)을 지상국이 3번 중 1번 못 받음 (`RX_CRC_ERR`) | WDT ISR이 SAT_FAULT를 HC-12 FIFO에 ACK 없이 한 번만 씀 → 다른 task가 보내던 프레임과 섞이는 것으로 보임 | `zapp.c`: ISR 즉시 알림은 그대로, Supervisor가 무선 잠금을 잡고 `radio_send_reliable`로 한 번 더 (ACK·재전송). 10회 시험 10/10 ACK, 1번은 재전송으로 받음 |
+| 2 | 지상국 | HC-12 VCC가 빠지면 가짜 PONG(25 ms)·`RX_UNEXPECTED BEACON` | 전원 없는 HC-12를 거쳐 TX가 RX로 되돌아옴 | 배선 문제 (코드 변경 없음). `at` 응답이 비면 VCC 확인 |
+
+### 보조배터리 운용 (12/15)
+
+- Zybo: JP5 = QSPI로 혼자 부팅 (`action item/sd_build/v13_1215_ldr/BOOT.BIN`, `program_flash`는 JP5 = JTAG일 때만 됨).
+- TM에 조도센서 칸 추가 (`P3_TM_LIGHT`, 23번째 바이트 = EPS analogRead / 4). 지상국 TM 줄 끝 `ldr=`, 관제 GUI 위쪽 "조도센서" 카드. 옛 지상국은 이 칸을 무시하므로 서로 섞여도 동작.
+- 위성 보드끼리 통신이 안 되던 원인: EPS Uno 쪽 GND 선이 GND 핀이 아니었음. 전원이 다른 보드(배터리 ↔ PC)끼리는 GND 선이 꼭 있어야 함.
+- Nucleo 전원: EPS 5V → Nucleo E5V, JP5 = E5V.
 
 ## 예정
 

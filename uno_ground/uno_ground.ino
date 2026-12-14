@@ -219,7 +219,8 @@ static void handle(const p3_frame_t *f)
     Serial.print(F(" retry=")); Serial.print(p3_get_u16(&p[P3_TM_RETRY])); Serial.print(F(" crc=")); Serial.print(p3_get_u16(&p[P3_TM_CRC_ERR]));
     Serial.print(F(" up=")); Serial.print(p3_get_u16(&p[P3_TM_UPTIME])); Serial.print(F(" deg=")); Serial.print(p3_get_u16(&p[P3_TM_ORBIT]));
     Serial.print(F(" alert_max=")); Serial.print(p3_get_u16(&p[P3_TM_ALERT_MAX])); Serial.print(F(" feat=")); Serial.print(p[P3_TM_FEATURES]);
-    Serial.print(F(" next=")); Serial.println(p[P3_TM_PHOTO_NEXT]);
+    Serial.print(F(" next=")); Serial.print(p[P3_TM_PHOTO_NEXT]);
+    Serial.print(F(" ldr=")); Serial.println(f->len > P3_TM_LIGHT ? (uint16_t)p[P3_TM_LIGHT] * 4 : 0);   /* 12/15 */
     xSemaphoreGive(logMutex);
     break;
   }

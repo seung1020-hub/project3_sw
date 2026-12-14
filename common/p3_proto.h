@@ -106,7 +106,8 @@ enum {
     P3_TM_ALERT_MAX = P3_TM_ORBIT + 2, /* 2 B: 경보 최대 지연 ms          */
     P3_TM_FEATURES = P3_TM_ALERT_MAX + 2, /* P3_FEAT_* 비트               */
     P3_TM_PHOTO_NEXT,      /* 이어 보낼 사진 조각 번호 (0 = 처음부터)     */
-    P3_TM_LEN              /* = 22                                       */
+    P3_TM_LIGHT,           /* EPS 조도센서 값 / 4 (0~255, ×4 = analogRead 값). 12/15 추가 */
+    P3_TM_LEN              /* = 23                                       */
 };
 
 /* PHOTO_INFO codec */

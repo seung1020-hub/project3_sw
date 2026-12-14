@@ -1,0 +1,6 @@
+the_ROM_image:
+{
+  [bootloader] fsbl.elf
+  p3_zybo.bit
+  p3_zybo.elf
+}
