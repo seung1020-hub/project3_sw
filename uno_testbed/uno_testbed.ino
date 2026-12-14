@@ -39,6 +39,7 @@ static uint16_t passMs, lapCount;
 // 궤도 일식: LOS 뒤 한 바퀴의 eclStartPct %에서 eclLenPct % 동안 태양 끔. SunTask가 읽으므로 32비트 값은 critical section으로
 static volatile uint32_t losMs, lapForEcl;
 static volatile uint8_t eclOrbit = 1, eclStartPct = 15, eclLenPct = 35;
+static volatile uint8_t eclNow;          // SunTask가 계산한 일식 상태 → USB task가 바뀔 때 출력 (SunTask 스택 절약)
 
 // 태양 LED 4개의 출력은 여기서만 바꾼다.
 static void sun(bool on) {
@@ -78,7 +79,6 @@ static void MotorTask(void *) {
 
 static void SunTask(void *) {
   uint8_t requested = 0;  // run 또는 sun on으로 켠 상태를 기억
-  bool inEcl = false;
   for (;;) {
     uint8_t on;
     // 켜기 요청 중에만 한 틱마다 확인한다. 끄기 명령은 즉시 받는다.
@@ -94,11 +94,7 @@ static void SunTask(void *) {
       if (!lap) lap = 40000UL;                                   // 첫 바퀴: 40초로 계산
       const uint32_t s0 = lap / 100 * eclStartPct, s1 = s0 + lap / 100 * eclLenPct, t = millis() - los;
       dark = los && t >= s0 && t < s1;                           // LOS 뒤 s0~s1 = 궤도 일식
-      if (dark != inEcl) {
-        inEcl = dark;
-        if (dark) { Serial.print(F("[SUN] eclipse start  LOS+")); Serial.print(s0); Serial.print(F("ms len=")); Serial.print(s1 - s0); Serial.println(F("ms")); }
-        else Serial.println(F("[SUN] eclipse end"));
-      }
+      eclNow = dark;
     }
     const bool light = requested && !dark;
     if (light != sunOn) sun(light);
@@ -256,12 +252,27 @@ static void reportPhotoChange() {
   }
 }
 
+// 일식 시작·끝 출력 (SunTask는 스택이 작아 여기서 출력)
+static void reportEclipseChange() {
+  static uint8_t was;
+  const uint8_t now = eclNow;
+  if (now == was) return;
+  was = now;
+  if (now) {
+    uint32_t lap; taskENTER_CRITICAL(); lap = lapForEcl; taskEXIT_CRITICAL();
+    if (!lap) lap = 40000UL;
+    Serial.print(F("[SUN] eclipse start  LOS+")); Serial.print(lap / 100 * eclStartPct);
+    Serial.print(F("ms len=")); Serial.print(lap / 100 * eclLenPct); Serial.println(F("ms"));
+  } else Serial.println(F("[SUN] eclipse end"));
+}
+
 static void ConsoleTask(void *) {
   char line[24];
   uint8_t used = 0;
   bool bad = false;
   for (;;) {
     reportPhotoChange();
+    reportEclipseChange();
     if (buttonPressed()) {
       requestFire((uint8_t)((scenario + 1) % 5));
       statusLine();
@@ -294,13 +305,16 @@ void setup() {
   pinMode(PIN_BUTTON, INPUT_PULLUP);
   syncButton();
   Serial.begin(115200);
+  // 힙 여유 (12/14): 기본 힙 끝(RAMEND-128)이면 스케줄러가 Idle/Timer task를 만들 때 malloc 실패 → 아무 출력 없이 멈춤.
+  // 스케줄러 시작 뒤 main 스택은 안 쓰이므로 setup 깊이만큼만 남김 (지상국 Uno와 같은 방법)
+  { extern char *__malloc_heap_end; __malloc_heap_end = (char *)(RAMEND - 96); }
   motorQ = xQueueCreate(1, sizeof(MotorCommand));
   sunQ = xQueueCreate(1, sizeof(uint8_t));
   fireQ = xQueueCreate(1, sizeof(uint8_t));
   if (!motorQ || !sunQ || !fireQ ||
-      xTaskCreate(MotorTask, "Motor", 144, NULL, 2, NULL) != pdPASS ||
-      xTaskCreate(SunTask, "Sun", 176, NULL, 2, NULL) != pdPASS ||
-      xTaskCreate(FireTask, "Fire", 144, NULL, 2, NULL) != pdPASS ||
+      xTaskCreate(MotorTask, "Motor", 128, NULL, 2, NULL) != pdPASS ||
+      xTaskCreate(SunTask, "Sun", 128, NULL, 2, NULL) != pdPASS ||
+      xTaskCreate(FireTask, "Fire", 128, NULL, 2, NULL) != pdPASS ||
       xTaskCreate(ConsoleTask, "USB", 224, NULL, 1, NULL) != pdPASS) {
     Serial.println(F("ERR FreeRTOS RAM"));
     for (;;) {}
@@ -309,3 +323,13 @@ void setup() {
 }
 
 void loop() {}
+
+// RAM 부족·스택 넘침을 시리얼로 알림 (라이브러리 기본은 아무 출력 없이 멈춤, 12/14)
+extern "C" void vApplicationMallocFailedHook(void) {
+  Serial.println(F("\n[TST][ERR] MALLOC_FAILED (RAM)")); Serial.flush();
+  for (;;) {}
+}
+extern "C" void vApplicationStackOverflowHook(TaskHandle_t, char *name) {
+  Serial.print(F("\n[TST][ERR] STACK_OVERFLOW task=")); Serial.println(name); Serial.flush();
+  for (;;) {}
+}
