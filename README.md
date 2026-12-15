@@ -46,7 +46,7 @@
 | 하고 싶은 것 | 볼 곳 |
 |---|---|
 | 핀맵 전체 | `docs/GUIDE_DETAIL.md` 2장, 보드별은 각 폴더 README, 회로도와 다른 점은 `docs/PIN_CHANGES.md` |
-| 보드에 올리기 | Uno: `prebuilt\upload_uno.bat ground|eps|testbed COMx` · Nucleo: `prebuilt/p3_nucleo.bin` → NODE_F103RB · Zybo 개발: `zybo/build.bat` → `run.bat` · Zybo 운용(PC 없이): `prebuilt/zybo/sd/README.md` |
+| 보드에 올리기 | Uno: `prebuilt\upload_uno.bat ground COMx` (eps, testbed도 같음) · Nucleo: `prebuilt/p3_nucleo.bin` → NODE_F103RB · Zybo 개발: `zybo/build.bat` → `run.bat` · Zybo 운용(PC 없이): `prebuilt/zybo/sd/README.md` |
 | 관제 GUI | `pc_tools\run_gui.bat COMx` (지상국 포트) |
 | 로그를 한 화면에 | `pc_tools\run_monitor.bat` |
 | 에러 뜻 | `docs/ERROR_CODES.md` |
