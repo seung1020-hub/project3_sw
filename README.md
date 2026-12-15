@@ -55,7 +55,7 @@
 
 ## 인수인계
 
-**새로 오신 분 → [`docs/HANDOVER.md`](docs/HANDOVER.md)** (작업별로 할 일과 **보낼 로그·사진·값**, 자주 겪은 문제). 코드는 코드 담당이 고치고, 새로 오신 분은 배치·측정하고 로그를 보내 주면 됩니다.
+**통합팀 → [`docs/HANDOVER.md`](docs/HANDOVER.md)** (작업별로 할 일과 **보낼 로그·사진·값**, 자주 겪은 문제). 코드는 코드 담당이 고치고, 통합팀은 배치·측정하고 로그를 보내 주면 됩니다.
 카메라 데이터 모으기 자세히: [`docs/CAMERA_TRAINING.md`](docs/CAMERA_TRAINING.md). 로그는 `pc_tools/logs/`(관제 GUI·모니터가 자동 저장), 사진은 `pc_tools/photos/`.
 
 <details>
