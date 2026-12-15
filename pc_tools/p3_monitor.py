@@ -95,6 +95,8 @@ def handle_line(port, line):
     m = re.match(r"\[(ZYB|NUC|GND|EPS|TST)\]", line)
     if m:
         tag_port[m.group(1)] = ports.get(port)
+    elif line.startswith("P3 TESTBED") or re.match(r"\[(ANG|PASS|SUN|FIRE)\]", line):   # v1.3 AS5600 테스트베드는 [TST] 태그 없이 출력
+        tag_port["TST"] = ports.get(port)
     # 사진: Nucleo 콘솔 형식
     if line.startswith("PHOTO_BEGIN"):
         asm.rows = []; asm.pid = re.search(r"id=(\d+)", line).group(1); return None
@@ -152,7 +154,7 @@ def printer():
 
 
 def stdin_loop():
-    print("%s명령: 'nuc status' / 'zyb fault' / 'gnd clear' / 'eps status' / 'tst s 1' / 'ports' / 'quit'%s" % (DIM, RST))
+    print("%s명령: 'nuc status' / 'zyb fault' / 'gnd clear' / 'eps status' / 'tst run 100' / 'COM6 ang' / 'ports' / 'quit'%s" % (DIM, RST))
     for cmd in sys.stdin:
         cmd = cmd.strip()
         if not cmd: continue
@@ -164,6 +166,8 @@ def stdin_loop():
         tag = parts[0].upper()
         if tag in tag_port and tag_port[tag] and len(parts) > 1:
             tag_port[tag].write((parts[1] + "\r\n").encode()); logf.write("SEND %s %s\n" % (tag, parts[1]))
+        elif tag in ports and ports[tag] and len(parts) > 1:                  # 'COM6 run 100'처럼 포트 이름으로도
+            ports[tag].write((parts[1] + "\r\n").encode()); logf.write("SEND %s %s\n" % (tag, parts[1]))
         else:
             print("%s알 수 없는 보드 '%s' (아직 그 보드 로그가 안 보였거나 철자 확인: nuc zyb gnd eps tst)%s" % (YEL, parts[0], RST))
 

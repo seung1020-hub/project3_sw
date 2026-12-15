@@ -53,7 +53,14 @@
 | 고친 것 올리기·CHANGELOG | `docs/HOW_TO_UPDATE.md` (자세히는 `docs/GUIDE_DETAIL.md` 11장) |
 | AI에게 물어보기 | `docs/GUIDE_DETAIL.md` 9장, `docs/SYSTEM_FOR_AI.md` |
 
-## 인수인계: 작업별로 고칠 파일과 다시 올릴 보드
+## 인수인계
+
+**새로 오신 분 → [`docs/HANDOVER.md`](docs/HANDOVER.md)** (작업별로 할 일과 **보낼 로그·사진·값**, 자주 겪은 문제). 코드는 코드 담당이 고치고, 새로 오신 분은 배치·측정하고 로그를 보내 주면 됩니다.
+카메라 데이터 모으기 자세히: [`docs/CAMERA_TRAINING.md`](docs/CAMERA_TRAINING.md). 로그는 `pc_tools/logs/`(관제 GUI·모니터가 자동 저장), 사진은 `pc_tools/photos/`.
+
+<details>
+<summary><b>코드 담당 참고: 작업별로 고칠 파일·줄과 다시 올릴 보드</b> (펼치기)</summary>
+
 
 줄 번호는 v1.3 기준입니다 (코드가 바뀌면 함수·변수 이름으로 찾으세요).
 
@@ -81,13 +88,15 @@
 각도 재는 법: 회전 중 LED A가 카메라 정면일 때 Zybo 콘솔 `cal A` → 출력된 deg를 위 851줄과 GUI 33줄에 적기. (테스트베드 각도와 Zybo 각도는 기준·방향이 다름: Zybo deg ≈ 테스트베드 AOS 각도(약 25.7°) − 테스트베드 각도)
 
 ### 3. 카메라 학습·인식 → 다시 올릴 보드: **Nucleo**(1차), **Zybo**(2차)
+
+**작업 순서 전체는 [`docs/CAMERA_TRAINING.md`](docs/CAMERA_TRAINING.md)** (데이터 모으기 → 명령으로 값 맞추기 → 마지막에 한 번 빌드). 학습·값 맞추기는 PC + Nucleo USB만으로 되고, Zybo 빌드는 최종 값을 넣을 때 한 번입니다.
 | 무엇 | 파일 | 바로 시험 |
 |---|---|---|
 | 빨강 판정 기준값 | `nucleo/src/cam.c` 15~16줄 `g_red_min = 150, g_red_margin = 60`, `g_red_pixels_min = 1` | Nucleo `thr <min> <margin> [pixels]` |
 | 픽셀이 빨강인지 | `nucleo/src/cam.c` 230줄 부근 (판정식) | |
 | 프레임 읽기·32×24 줄이기·빨간 점 찾기 | `nucleo/src/cam.c` `cam_read_frame()` (246줄) | |
 | 2차 판단 (깜빡임·크기·프레임 수) | `zybo/sw/src/zapp.c` 37줄 `g_ana = {…}`, `analysis_task()` (503줄) | Zybo `ana <frames> <flicker> <area_min> <area_max> <window_ms>` |
-| 학습용 사진 모으기 | `pc_tools/cam_tuner.py` (Nucleo USB `stream on`, PNG+CSV 기록) | |
+| 학습용 사진 모으기 | `pc_tools/cam_tuner.py` (32×24 + 판정 CSV), `pc_tools/cam_dump.py` (160×120 원본 PNG, label별 폴더) | |
 
 ### 4. 사진 해상도 · 압축률 → 압축률만: **Zybo** / 해상도까지: **Nucleo + Zybo + 지상국 Uno** (+ PC)
 | 무엇 | 파일 |
@@ -106,3 +115,5 @@
 | 화면 구성 (위 카드, 지도, 버튼) | `pc_tools/p3_gui.py` `_build_ops()` (155줄), 명령 버튼 176줄, `draw_map()` (179줄) |
 | TM 받아서 표시 | `pc_tools/p3_gui.py` `on_tm()` (243줄), 36줄 `RE_TM` |
 | TM에 새 값 넣기 (예: v1.3 조도) | ① `common/p3_proto.h` `P3_TM_*` 끝에 칸 추가 (109줄 `P3_TM_LIGHT` 참고) ② `zybo/sw/src/zapp.c` `tm_task()` (604줄) ③ `uno_ground/uno_ground.ino` TM 출력 (`" ldr="` 줄) ④ `p3_gui.py` `on_tm()` |
+
+</details>

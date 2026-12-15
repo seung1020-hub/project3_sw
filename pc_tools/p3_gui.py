@@ -82,8 +82,12 @@ class Link(threading.Thread):
     def __init__(self, port, q):
         super().__init__(daemon=True); self.q = q; self.demo = port == "--demo"
         self.port = port
-        # P3_GUI_LOG=파일 경로를 주면 받은 줄·보낸 명령을 "시각 포트 줄" 형식으로 남김 (p3_bridge 로그와 같은 형식)
-        self.rawlog = open(os.environ["P3_GUI_LOG"], "a", encoding="utf-8") if os.environ.get("P3_GUI_LOG") else None
+        # 받은 줄·보낸 명령을 "시각 포트 줄" 형식으로 저장 (문제 생기면 이 파일을 보내 주세요).
+        # 기본: pc_tools/logs/gui_날짜_시각.log, P3_GUI_LOG=경로 로 바꿀 수 있음, --demo는 저장 안 함
+        logp = os.environ.get("P3_GUI_LOG") or (None if self.demo else os.path.join(
+            HERE, "logs", datetime.datetime.now().strftime("gui_%Y%m%d_%H%M%S.log")))
+        if logp: os.makedirs(os.path.dirname(os.path.abspath(logp)), exist_ok=True)
+        self.rawlog = open(logp, "a", encoding="utf-8") if logp else None
         if not self.demo:
             import serial
             self.ser = serial.Serial(port, 115200, timeout=0.1)
