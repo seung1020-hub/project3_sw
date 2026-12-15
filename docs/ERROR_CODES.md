@@ -14,7 +14,7 @@
 | E-LINK-CRC | 모든 보드 | `..._RX_CRC_ERR` | 받은 데이터가 깨짐 | ① **GND 공통 연결** (보드끼리 GND 선) ② 선 접촉 ③ 속도: Nucleo↔Zybo 115200, EPS↔Zybo 9600, HC-12 9600 ④ 처음 연결 순간 1~2번은 정상 |
 | E-ZYB-HB | Zybo | `NUC_HB_LOST`, `EPS_HB_LOST` → SAFE | 연결됐던 보드의 신호가 끊김 | ① 해당 보드 전원·리셋 여부 ② Nucleo: JD1→PA10, JD2←PA9 ③ EPS: JD3→D8, D9→분압→JD4 ④ 해결 후 `clear` 또는 지상국 버튼1 |
 | E-ZYB-WDT | Zybo | `PL_WATCHDOG_EXPIRED` → LD3 켜짐 | task가 멈춤 (결함 주입 시연이면 정상) | 시연 중이면 정상 동작. 지상국 버튼1(SAFE 해제) 또는 `clear`. 결함 주입 안 했는데 나오면 로그를 AI에게 |
-| E-ZYB-PHOTO | Zybo | `PHOTO_SLOTS_FULL` | 사진 4장이 쌓였는데 패스가 없어 못 보냄 | 지상국 포토인터럽터가 판을 감지하는지 (`gnd status`의 photo_pin 변화) |
+| E-ZYB-PHOTO | Zybo | `PHOTO_SLOTS_FULL` | 사진 4장이 쌓였는데 패스가 없어 못 보냄 | 패스가 들어오는지: 테스트베드 `ang`(AS5600 OK) → 원판이 패스 구간일 때 지상국 `status`의 photo_pin = 1 (D2 선·두 Uno GND) |
 | E-ZYB-FAULT | Zybo | `MALLOC_FAILED`, `STACK_OVERFLOW`, 멈춤 | 소프트웨어 문제 | `run.bat` 다시 실행. 재현되면 로그를 AI/개발자에게 |
 | E-ZYB-BOARD | build.bat | `board file not found` | Zybo Z7-20 보드 파일 미설치 | lecture 11대로 Digilent board file 설치 후 다시 build.bat |
 | E-ZYB-BIT | build.bat | `implementation failed` | Vivado 합성/배치 실패 | `zybo/logs/vivado.log`에서 `ERROR:` 줄을 AI에게 |
@@ -23,7 +23,7 @@
 | E-ZYB-XPAR | Vitis 빌드 | `XPAR_UART_HC12_BASEADDR missing` | 블록 디자인의 IP 이름이 다름 | build.bat로 만든 XSA를 써야 함 (직접 만들면 이름을 uart_hc12, uart_nuc, uart_eps, gpio_io, gpio_wdt로) |
 | E-ZYB-RUN / JTAG | run.bat | `no JTAG`, `missing ...` | 보드 연결·빌드 결과 없음 | ① PROG/UART USB 연결 ② 전원 스위치 ON ③ JP5 점퍼 = JTAG ④ build.bat 먼저 |
 | E-RADIO-ACK | Zybo, 지상국 | `RADIO_NO_ACK` | 무선 응답 없음 | ① 상대 보드 켜짐 ② 양쪽 `hc12 at` / `at` 명령으로 모듈 확인 ③ TX↔RX 교차 연결 ④ 안테나 ⑤ 1~2번 재시도 후 성공이면 정상(충돌) |
-| E-RADIO-AT | Zybo, 지상국 | `HC12_AT_FAIL` | HC-12 모듈 응답 없음 | ① VCC/GND ② Zybo: JE1→RXD, JE2←TXD, JE3→SET / 지상국: D9→RXD, D8←TXD, D12→SET ③ 모듈 속도가 9600이 아니면 공장 초기화 필요 |
+| E-RADIO-AT | Zybo, 지상국 | `HC12_AT_FAIL` | HC-12 모듈 응답 없음 (VCC가 빠지면 지상국 `ping`에 25 ms 가짜 PONG·`RX_UNEXPECTED BEACON`) | ① VCC/GND ② Zybo: JE1→RXD, JE2←TXD, JE3→SET / 지상국: D9→RXD, D8←TXD, D12→SET ③ 모듈 속도가 9600이 아니면 공장 초기화 필요 |
 | E-UNO-RAM | Uno | `OUT_OF_RAM` | Uno 메모리 부족 | 원본 .hex로 다시 업로드 (코드 수정했다면 배열·문자열 줄이기) |
 
 ## LED 의미

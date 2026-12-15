@@ -13,7 +13,7 @@
   - QVGA RGB565 → 10x10 블록 → 32x24 RGB332 (768 B), 빨강 판정 r>=min, r-g>=margin, r-b>=margin
   - B1(PC13) 누르고 리셋 → super loop 비교 모드
 - Arduino Uno x3, Arduino_FreeRTOS(feilipu 11.x, WDT tick 15 ms), AltSoftSerial D8 RX / D9 TX
-  - 지상국: HC-12 9600, 포토인터럽터 D2(INT0), 부저 D7, RGB A1-A3, 버튼 D4/D6/A0
+  - 지상국: HC-12 9600, 패스 입력 D2(INT0, v1.3부터 테스트베드 Uno D2 출력), 부저 D7, RGB A1-A3, 버튼 D4/D6/A0
   - EPS: Zybo 9600 (D9 TX는 1k/2k 분압), LDR A0, 부하 LED D4/D5, 토큰 LED D6/D7/D10/D11
   - 테스트베드: 모터 ENA D5, IN1 D7, IN2 D8, 산불 LED D9/D10/D11, 버튼 D4 (통신 없음)
 
@@ -37,4 +37,4 @@
 - Nucleo: any red frame = candidate (FIRE + photo, 3 s hold) + CAND each red frame; 'stream on' prints FRAME + PHOTO hex; tickless idle.
 - Zybo tasks: RadioRx5 NucRx4 Alert4 Supervisor3(SAFE 6) Analysis3 Tc3 EpsRx3 Tm2 Downlink2 Cli1. Analysis confirms fire by CAND flicker/area (ana cmd). Photos RLE-compressed, downlink resumes from next_chunk. SAFE: culprit task (highest-priority expired PL task-wdt channel) vTaskSuspend, Downlink suspends itself, Supervisor priority 6; clear resumes. Features bits for comparison; tests 'inv', 'race'.
 - PL: pl_watchdog ctrl[9:0] ([0] kick [1] clear [9:2] task kicks), status[8:0] ([0] expired [8:1] task expired); pl_trace via gpio_trace (task no. from traceTASK_SWITCHED_IN, run time per task in us).
-- Ground prints 'TM mode=.. batt=..' lines; PC GUI pc_tools/p3_gui.py reads them. Testbed Uno: D2 photointerrupter, D3 sun LED, lap/back, SunTask (ecl start% len%).
+- Ground prints 'TM mode=.. batt=..' lines; PC GUI pc_tools/p3_gui.py reads them. Testbed Uno (v1.3): AS5600 angle sensor on I2C A4/A5 (direct TWI + bus recovery), pass = angle window 0..passDeg -> D2 output HIGH to ground D2, eclipse = angle window ecl A L (default 131+126 deg = 35%), zero / zero mid, fire button D4 random 1-3 sites, extinguish A2. TM is 23 B since v1.3 (P3_TM_LIGHT = EPS ldr/4).

@@ -22,7 +22,7 @@
 ### 역할별로 하면 좋은 것
 | 팀 | 할 일 | 참고 |
 |---|---|---|
-| 하드웨어 | 2장 표대로 배선 (회로도와 다른 점은 `PIN_CHANGES.md`), **모든 GND 연결**, EPS→Zybo 분압(1k/2k), 카메라 RST·PWDN·풀업 | 깃발이 포토인터럽터를 **3초 이상** 가리게, 한 방향 회전 시 Zybo USB 선 꼬임 대책 |
+| 하드웨어 | 2장 표대로 배선 (회로도와 다른 점은 `PIN_CHANGES.md`), **모든 GND 연결**, EPS→Zybo 분압(1k/2k), 카메라 RST·PWDN·풀업 | AS5600을 축 자석 바로 아래(1~3 mm)에, 패스 폭(`pass D`)은 사진 1장(약 1 s)이 다 내려갈 만큼, 회전 시 USB 선 꼬임 대책 (v1.3은 위성 보드 3개를 보조배터리로) |
 | 통합 | Uno·Nucleo 올리기(3장) → 보드 하나씩 점검(4장) → 두 개씩(5장) → 시연 리허설(6장), 측정(6장 마지막) | 점검마다 로그 저장 (`pc_tools/run_monitor.bat`이면 자동) |
 | 소프트웨어 (조연진) | Zybo `build.bat` 실행·수정, 점검에서 나온 버그 수정, 수정은 GitHub에 커밋 | GitHub 이슈에 올라온 로그로 수정 |
 
@@ -87,29 +87,46 @@
 
 ---
 
-## 2. 배선 (코드 기준 핀 표)
+## 2. 배선 (코드 기준 핀 표, v1.3 · 12/15)
 
-> 회로도와 다른 점은 `docs/PIN_CHANGES.md`. **모든 보드의 GND는 서로 연결**합니다.
+> 회로도와 다른 점은 `docs/PIN_CHANGES.md`. **신호선으로 이어진 보드끼리는 GND를 꼭 공통으로** 연결합니다.
+> 같은 보조배터리(또는 같은 PC 허브)에 꽂힌 보드는 USB 선으로 GND가 이어지지만, **전원이 다른 보드끼리(배터리 ↔ PC)는 GND 선이 없으면 통신이 안 됩니다** (12/15 실제로 겪음: 한쪽 방향만 되거나 자기 신호가 되돌아옴).
+> 위성(Zybo·Nucleo·EPS)과 지상(지상국·테스트베드) 사이는 무선이라 GND를 잇지 않습니다.
 
-### 2.1 Zybo Z7-20
+### 2.0 Pmod 핀 번호 (Zybo JD, JE)
+보드 위 **"JD" 글자를 똑바로 보고**, 커넥터 옆에 **"3V3 GND"** 글씨가 있는 쪽이 전원입니다.
+```
+ 윗줄:  [3V3] [GND] [4] [3] [2] [1]   ← 맨 오른쪽이 1번
+ 아랫줄: [3V3] [GND] [10] [9] [8] [7]
+```
+3V3 칸에는 신호선을 꽂지 마세요 (옆 GND와 한 칸 차이라 헷갈리기 쉬움).
+
+### 2.1 Zybo Z7-20 (OBC)
 | Zybo 핀 | 연결 | 설명 |
 |---|---|---|
 | JE1 | HC-12 **RXD** | Zybo가 보냄 |
 | JE2 | HC-12 **TXD** | Zybo가 받음 |
 | JE3 | HC-12 SET | 평상시 HIGH (코드가 제어) |
-| JE6 / JE5 | HC-12 VCC / GND | 3.3 V |
-| JD1 | Nucleo **PA10** | Zybo → Nucleo |
-| JD2 | Nucleo **PA9** | Nucleo → Zybo |
+| JE 3V3 / GND | HC-12 VCC / GND | 3.3 V |
+| JD1 | Nucleo **PA10** (아두이노 헤더 **D2**) | Zybo → Nucleo |
+| JD2 | Nucleo **PA9** (아두이노 헤더 **D8**) | Nucleo → Zybo |
 | JD3 | EPS Uno **D8** | Zybo → EPS (3.3 V 신호, Uno가 읽을 수 있음) |
 | JD4 | EPS Uno **D9 (1 kΩ/2 kΩ 분압 경유)** | EPS → Zybo. **5 V를 그대로 넣으면 Zybo 고장** |
-| JD5 / JE5 | GND | 공통 GND |
-| PROG/UART USB | PC | 전원 + 프로그램 + 로그. 전원 점퍼 = USB, JP5 = JTAG |
+| JD GND | Nucleo GND, EPS GND | 공통 GND |
+| PROG/UART USB | PC 또는 보조배터리 | 전원 + (PC면) 프로그램·로그. 전원 점퍼 = USB. 보조배터리도 **이 포트**에 꽂음 |
 
 분압: Uno D9 — 1 kΩ — (가운데 점 → JD4) — 2 kΩ — GND. 가운데 점이 약 3.3 V.
 
+**JP5 (부팅 모드, 보드 위쪽 "SD · QSPI · JTAG" 3칸 점퍼)** — 전원이 들어올 때만 읽음 (PS-SRST 버튼으로는 안 바뀜, 전원을 껐다 켜야 함)
+| JP5 | 켜질 때 | 쓰임 |
+|---|---|---|
+| JTAG | PC가 프로그램을 넣어 주길 기다림 | 개발 (`zybo/run.bat`) |
+| **QSPI** (v1.3 운용) | 보드 안 플래시에서 혼자 시작 | 보조배터리 운용. 새로 쓰는 법은 `prebuilt/README.md` |
+| SD | 마이크로 SD의 `BOOT.BIN`으로 시작 | SD 리더기가 있을 때 |
+
 보드 버튼·스위치·LED: BTN0 결함 주입, BTN1 SAFE 해제, BTN2 가짜 산불, BTN3 상태 출력 / SW0 패스 흉내, SW1 자세한 로그 / LED 뜻은 `docs/ERROR_CODES.md` 아래.
 
-### 2.2 Nucleo-F103RB + OV7670(FIFO)
+### 2.2 Nucleo-F103RB (MB1136) + OV7670(FIFO)
 | 카메라 핀 | Nucleo | | 카메라 핀 | Nucleo |
 |---|---|---|---|---|
 | 3V3 / GND | 3V3 / GND | | D0~D7 | **PC0~PC7** |
@@ -118,18 +135,30 @@
 | WR (WEN) | PA4 | | RCK (RCLK) | PB13 |
 | RRST | PB14 | | OE | PB15 |
 | RST | **3V3** | | PWDN | **GND** |
-| HREF, STR | 연결 안 함 | | | |
+| **HREF** | **PB8** (줄 수 세기, 12/12부터) | | STR | 연결 안 함 |
 
-Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 보조배터리).
+Nucleo ↔ Zybo: **D8(PA9) → JD2**, **D2(PA10) ← JD1**, GND 공통. D0·D1은 PC USB 콘솔용이라 쓰지 마세요.
+
+**전원 (둘 중 하나, 동시에 쓰지 않기)**
+| 방법 | 연결 | JP5 (검은 RESET 버튼 옆 3핀, "E5V · U5V") |
+|---|---|---|
+| USB | 노란 미니 USB → PC (개발·로그) | **U5V** |
+| EPS에서 받기 (v1.3 운용) | EPS Uno **5V → Nucleo E5V**, EPS **GND → Nucleo GND** | **E5V** |
+
+E5V 핀: 왼쪽 긴 헤더 CN7의 **안쪽 줄 6번**(위에서 3번째, "E5V" 글씨) — 같은 줄 바깥쪽은 **VDD(3.3 V)라 5 V를 넣으면 안 됨**. 헷갈리면 아두이노 전원 헤더 CN6의 **5V / GND** 칸에 꽂아도 됨 (JP5 = E5V일 때). 켜지면 빨간 LD3.
 
 ### 2.3 EPS Uno
 | Uno | 연결 |
 |---|---|
-| A0 | 조도센서 S (키트 Photo resistor, VCC 5 V, GND) |
+| A0 | 조도센서 **S** (모듈 +/VCC → 5V, − → GND) |
 | D8 | Zybo JD3 |
 | D9 | 분압 → Zybo JD4 |
-| D4, D5 | 부하 LED 2개 (220 Ω) |
-| D6, D7, D10, D11 | 전력 토큰 LED 4개 (220 Ω) |
+| D4, D5 | 부하 LED 2개 (220 Ω) — 카메라·무선 전력 표시 |
+| D6, D7, D10, D11 | 전력 토큰 LED 4개 (220 Ω) — 남은 토큰 수 (빼도 동작함) |
+| 5V / GND | Nucleo E5V / GND (Nucleo를 EPS에서 켤 때) |
+| GND | Zybo JD GND |
+
+조도 기준 `thr`(기본 300, 이보다 작으면 일식)은 EPS 시리얼 `thr N`으로 바꿀 수 있음 (껐다 켜면 300). 12/15 측정: 태양 LED를 켜도 ldr 0~116 → **센서 방향·위치와 기준값 조정 필요**.
 
 ### 2.4 지상국 Uno
 | Uno | 연결 |
@@ -137,28 +166,37 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | D8 | HC-12 **TXD** |
 | D9 | HC-12 **RXD** |
 | D12 | HC-12 SET |
-| 5V / GND | HC-12 VCC / GND |
-| D2 | 포토인터럽터 OUT (VCC 5 V, GND) |
+| 5V / GND | HC-12 VCC / GND (**VCC 접촉 확인**: 빠지면 가짜 PONG 25 ms) |
+| **D2** | **테스트베드 Uno D2** (패스 신호, HIGH = 패스) |
+| **GND** | **테스트베드 Uno GND** (꼭 연결) |
 | D7 | 부저 (Passive) |
 | A1 / A2 / A3 | RGB LED R / G / B (220 Ω) |
 | D4 / D6 / A0 | 버튼1 SAFE 해제 / 버튼2 SAFE 진입 / 버튼3 사진 다시 받기 (버튼 반대쪽 GND) |
 
-### 2.5 테스트베드 Uno (최종, 12/12)
+### 2.5 테스트베드 Uno (v1.3, AS5600 각도 센서)
 | Uno | 연결 |
 |---|---|
-| D5 | 모터 드라이버 ENA (점퍼 캡 빼고, ENA–GND 10 kΩ 권장) |
-| D7 / **A1** | IN1 / IN2 (A1을 디지털 출력으로) |
+| **D2** | **지상국 Uno D2** — 출력, 패스 중 HIGH (포토인터럽터는 쓰지 않음) |
+| D5 | L298N ENA (점퍼 캡 빼고, ENA–GND 10 kΩ 권장) |
+| D7 / **A1** | L298N IN1 / IN2 |
 | D3, D6, D12, A0 | 태양 LED 4개 (각 330 Ω) |
 | D9 / D10 / D11 | 산불 LED A / B / C (각 330 Ω) |
-| D4 | 시나리오 버튼 (반대쪽 GND) |
-| D2 | 포토인터럽터 DO (지상국 D2와 같은 신호선을 함께 연결). 가려지면 태양 LED만 꺼짐 |
-| 모터 드라이버 전원 | 별도 전원(배터리/어댑터), GND는 Uno와 공통 |
+| **D4** | **산불 버튼** → GND: 누를 때마다 A·B·C 중 1~3곳 무작위 |
+| **A2** | **소화 버튼** → GND: 산불 모두 끔 |
+| **A4 / A5** | AS5600 **SDA / SCL** |
+| 5V / GND | AS5600 **VCC** / **GND·DIR** (DIR은 꼭 GND) |
+| GND | L298N GND, LED −, 버튼, **지상국 GND** |
+| 비워 두기 | D8, D13, **A3** (무작위 값용) |
+| 모터 드라이버 전원 | 별도 전원, GND는 Uno와 공통. L298N 5V 단자는 연결하지 않음 |
 
-자세한 배선(모터 1개 IN2=A1, 태양 LED 4개 D3/D6/D12/A0, 산불 LED D9~D11, 포토인터럽터 D2)은 `uno_testbed/WIRING.md`.
+- AS5600: 원판 축 끝 자석 바로 아래 1~3 mm, 칩 정중앙. 정상 = `MD=1 ML=0`, AGC 60~130. 쇠 받침 위에 두면 각도가 휨.
+- 버튼은 4다리면 **대각선** 두 다리 (같은 쪽 먼 두 다리는 늘 붙어 있음).
+- 구간 (각도, EEPROM 저장): 패스 0°~27°(`pass D`), 일식 131°~257° = 35 %(`ecl A L`). 기준은 `zero`(지금 위치 = 0°) / `zero mid`(지금 위치 = 패스 한가운데).
 
-무대 Uno 명령: `sun on|off`, `s 0~4`(0 없음, 1 A, 2 B, 3 C, 4 모두), `jog N`(약 0.3초), `speed N`(0~255), `run N`(모터 + 태양), `stop`, `all off`, `status`, `help`. 버튼 D4 = 다음 산불 위치.
+무대 Uno 명령: `run N`(모터 + 태양), `speed N`, `jog N`, `stop`, `all off`, `sun on|off`, `s r`(무작위 산불) · `s A` / `s BC` / `s ABC` / `s 0`, `ang` / `ang on|off`, `zero` / `zero mid`, `pass D`, `ecl A L` / `ecl pass`, `lapreset`, `status`, `help`. 자세한 설명은 `uno_testbed/README.md`.
 
 ---
+
 
 ## 3. 보드에 올리기 (순서대로)
 
@@ -204,8 +242,8 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | Nucleo (카메라 연결) | `CAM_OK OV7670 PID=0x76 VER=0x73`, `SELFTEST vsync N pulses/300ms (~F fps)`, `RTOS_START 5 tasks` | `status`, `cam bar on` → `snap` | 사진 ASCII가 세로 줄무늬(컬러바). `cam bar off` 후 `snap`에 빨간 LED를 비추면 `#` 표시 |
 | Nucleo (카메라 없음) | `CAM_SCCB_NO_ACK ... -> E-NUC-CAM1`, `CAM_FALLBACK_SIM` | `snap` | 가짜 지구 사진이 나옴 (나머지 시스템 점검 가능) |
 | EPS | `SELFTEST ldr=...`, LED 전부 한 번 켜짐 | `status`, 센서 가리기 | 가리면 `ECLIPSE (dark)`. 안 바뀌면 `thr 숫자`로 기준 조절 |
-| 지상국 | RGB 빨→초→파, 부저 삑, `SELFTEST photointerrupter_pin=` | `status` 하면서 포토인터럽터 가리기, `at` | photo_pin 값이 바뀜, `HC12_AT reply='OK'` |
-| 테스트베드 | 켜면 모두 꺼짐, 배너 `P3 TESTBED` | `sun on`(포토인터럽터 가리면 꺼짐), `s 1`, `s 4`, `jog 120`, `speed 120`, `stop` | LED/모터 반응 |
+| 지상국 | RGB 빨→초→파, 부저 삑, `SELFTEST photointerrupter_pin=` (이름은 옛 것, 테스트베드 D2 신호) | `status` 하면서 원판을 패스 구간(0°~27°)에 넣었다 빼기, `at` | photo_pin 값이 바뀜, `HC12_AT reply='OK'` |
+| 테스트베드 | 켜면 모두 꺼짐, 배너 `P3 TESTBED AS5600`, `[ANG] AS5600 OK` | `ang`(MD=1, AGC 60~130), `sun on`, `s r`, `s 0`, `jog 120`, `speed 120`, `stop` | 각도·LED·모터 반응 |
 | Zybo | `UART_LITE HC12/NUC/EPS ready`, `APP_START 7 tasks + 2 timers`, LD5 흰색 깜빡 → 초록 | `status`, `hc12 at`, `fault` → `clear` | `HC12_AT_OK`, `fault` 후 0.5초 안에 **LD3 켜짐**, `PL_WATCHDOG_EXPIRED`, `clear`로 꺼짐 |
 
 > Zybo만 켜면 `NUC_NOT_CONNECTED`, `EPS_NOT_CONNECTED` 경고가 10초마다 나옵니다. 정상입니다.
@@ -243,9 +281,9 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 4. 경보까지 시간: 약 0.5초 (무선 재전송이 1번 있으면 약 0.8초)
 
 ### 시연 2. 패스 때 사진 전송
-1. 깃발이 포토인터럽터를 가리면 지상국 `PASS_START -> BEACON`
+1. 원판이 패스 구간(0°~27°)에 들어오면 테스트베드 D2 = HIGH → 지상국 `PASS_START -> BEACON`
 2. Zybo `DOWNLINK_START photo=..` → 지상국 `PHOTO_CHUNK ...` 32개 → 모니터 창에 사진
-3. 깃발이 빠지면 `LOS` → 남은 조각은 다음 패스에 이어서
+3. 패스 구간을 벗어나면 `LOS` → 남은 조각은 다음 패스에 이어서
 
 ### 시연 3. 고장 감지 (PL watchdog)
 1. Zybo **BTN0** (결함 주입) → Alert task가 무한 루프
@@ -269,7 +307,7 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | Nucleo | `help` `status` `tasks` `cam` `cam bar on/off` `cam sim on/off` `snap` `thr <min> <margin> [pixels]` `fire` `ping` `reg r <hex>` `reg w <hex> <hex>` `log 0~3` `meas reset` |
 | 지상국 | `help` `status` `beacon` `los` `clear` `safe` `down` `ping` `at` `pol` |
 | EPS | `help` `status` `thr <0~1023>` `sun` `dark` `auto` `batt <0~100>` |
-| 테스트베드 | `help` `sun on/off` `s 0~4` `jog N` `speed 0~255` `run N` `stop` `all off` `status` |
+| 테스트베드 | `help` `sun on/off` `s r` `s A`·`s BC`·`s ABC`·`s 0` `jog N` `speed 0~255` `run N` `stop` `all off` `status` `ang` `zero`·`zero mid` `pass D` `ecl A L` `lapreset` |
 | 통합 모니터 | 보드태그 + 명령: `nuc status`, `zyb fault`, `gnd clear`, `eps dark`, `tst s 1` / `ports` / `quit` |
 
 **v1.1에서 추가된 명령**
@@ -282,13 +320,13 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | Zybo | `inv [n]` / `race [n]` | 우선순위 역전 / 공유 값 꼬임 비교 시험 n회 (`feat`의 2 / 4 비트로 켬·끔) |
 | Nucleo | `stream on\|off` | 매 프레임 사진 + 빨강 정보를 콘솔로 (카메라 튜닝 툴이 사용) |
 | 지상국 | `fault` / `feat XX` / `lapreset` | 무선으로 고장 주입 / 기능 켬·끔 / 한 바퀴 통계 초기화 |
-| 무대 Uno | `lap` `back` `lapspeed N` `sun on\|off\|auto` `ecl 시작% 길이%` `pol` | 한 바퀴 돌기·되감기, 태양 LED, 일식 구간, 포토인터럽터 극성 |
+| 무대 Uno | `zero mid` `pass D` `ecl A L` / `ecl pass` `ang on\|off` | 영점 = 패스 한가운데, 패스 폭, 일식 각도 구간, 각도 연속 출력 (모두 v1.3 AS5600) |
 | PC | `run_gui.bat COM7` (`--demo`), `cam_tuner.bat COM5` | 지상국 관제 GUI, 카메라 튜닝 툴 |
 
 **자주 쓰는 조정**
 - 빨간 불을 못 찾을 때: Nucleo `snap`으로 사진 확인 → `thr 120 40` (기준 낮추기) / 오탐이 많으면 `thr 180 80 3`
 - 산불 위치 A/B/C 맞추기: 산불 LED가 카메라 정면에 왔을 때 Zybo `cal A` (B, C도 같은 방법)
-- 포토인터럽터가 반대로 동작: 지상국 `pol`
+- 지상국이 계속 패스 중으로 봄: 테스트베드 D2 ↔ 지상국 D2 선, **두 Uno GND** 연결 확인 (선이 없으면 풀업으로 늘 HIGH). 극성이 반대면 지상국 `pol`
 
 ---
 
@@ -307,7 +345,7 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | Zybo `NUC_NOT_CONNECTED` 계속 | JD1/JD2 ↔ PA10/PA9 교차, GND, Nucleo 켜짐 |
 | Zybo가 계속 SAFE로 감 | 어떤 HB_LOST인지 → 그 보드 전원·선 |
 | 경보가 안 감 | 양쪽 `at`, 지상국 `ping`, 안테나 |
-| 사진이 안 옴 | Zybo `photos`(저장됐나) → 지상국 `beacon`(패스) → 깃발 폭 |
+| 사진이 안 옴 | Zybo `photos`(저장됐나) → 지상국 `beacon`(패스) → 테스트베드 `ang`(AS5600 OK?) → 패스 폭 `pass D` |
 | LD3가 혼자 켜짐 | 결함 주입 안 했으면 버그 → Zybo 로그 전체를 AI에게 |
 
 ---
@@ -492,7 +530,7 @@ Nucleo ↔ Zybo: PA9 → JD2, PA10 ← JD1, GND 공통. 전원은 USB(PC 또는 
 | Task 우선순위 · preemption | 전 보드 | 급한 일(VSYNC, 무선 수신)이 무거운 일(사진 처리)을 끊고 먼저 |
 | vTaskDelayUntil | Zybo Supervisor 100 ms, Nucleo Capture 200 ms, EPS 100 ms | 주기가 밀리지 않는 정확한 주기 |
 | Mutex (priority inheritance) | Zybo 무선 transaction·UART 송신, Nucleo UART, 로그, Uno 송신 | 한 자원(UART)을 여러 task가 공유 |
-| Binary semaphore | Zybo·지상국 ACK 대기, 지상국 포토인터럽터 ISR | 사건 알림 |
+| Binary semaphore | Zybo·지상국 ACK 대기, 지상국 패스 신호(D2) ISR | 사건 알림 |
 | Counting semaphore | Zybo 사진 칸 4개, EPS 전력 토큰 4개 | 같은 자원 N개 관리 |
 | Queue (SendToFront) | Zybo 경보 큐, Nucleo 송신 큐 | 산불 경보는 맨 앞으로 |
 | Queue Overwrite / Peek (mailbox) | Zybo 전력 상태, 테스트베드 시나리오 | 최신 값만 필요 |
