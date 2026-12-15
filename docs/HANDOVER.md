@@ -3,7 +3,7 @@
 **원칙: Zybo를 뺀 나머지(Nucleo, Uno 3대, 관제 GUI)는 통합팀이 직접 고치고 올립니다. Zybo 수정이 필요할 때만 코드 담당에게 요청합니다.**
 (Zybo 빌드는 Vivado/Vitis가 설치된 PC에서만 되기 때문)
 
-**요청하는 곳: 코드 담당에게 카톡 개인톡.** 보낼 때는 "무엇을 바꾸고 싶은지 + 정한 값" 한 줄이면 됩니다 (아래 각 작업의 **Zybo 요청** 줄). 문제가 생겨 도움이 필요할 때만 로그를 같이 보내 주세요.
+**요청하는 곳: 코드 담당에게 카톡으로.** 보낼 때는 "무엇을 바꾸고 싶은지 + 정한 값" 한 줄이면 됩니다 (아래 각 작업의 **Zybo 요청** 줄). 문제가 생겨 도움이 필요할 때만 로그를 같이 보내 주세요.
 
 바로가기: [zybo](../zybo) · [nucleo](../nucleo) · [uno_eps](../uno_eps) · [uno_ground](../uno_ground) · [uno_testbed](../uno_testbed) · [pc_tools](../pc_tools) · [prebuilt](../prebuilt) · [docs](.) · [CAMERA_TRAINING](CAMERA_TRAINING.md) · [GUIDE_DETAIL](GUIDE_DETAIL.md)
 
@@ -71,7 +71,7 @@
 - [`common/p3_proto.h`](../common/p3_proto.h)(통신 규칙)를 바꾸면 Zybo도 다시 빌드해야 합니다 → 바꾸기 전에 코드 담당과 상의. Uno 폴더의 `p3_proto.*`는 이 파일 복사본.
 - 고친 코드는 [`HOW_TO_UPDATE.md`](HOW_TO_UPDATE.md)대로 GitHub에 올리고 `CHANGELOG.md`에 한 줄.
 
-## 2. 도움이 필요할 때 보낼 것 (카톡 개인톡)
+## 2. 도움이 필요할 때 보낼 것 (카톡)
 
 | 상황 | 보낼 것 |
 |---|---|
