@@ -53,14 +53,56 @@
 | 고친 것 올리기·CHANGELOG | `docs/HOW_TO_UPDATE.md` (자세히는 `docs/GUIDE_DETAIL.md` 11장) |
 | AI에게 물어보기 | `docs/GUIDE_DETAIL.md` 9장, `docs/SYSTEM_FOR_AI.md` |
 
-## 인수인계: 작업별로 다시 올려야 하는 보드
+## 인수인계: 작업별로 고칠 파일과 다시 올릴 보드
 
-| 작업 | 다시 올릴 보드 |
+줄 번호는 v1.3 기준입니다 (코드가 바뀌면 함수·변수 이름으로 찾으세요).
+
+> **Zybo 빌드는 Vivado/Vitis 2022.2가 설치된 PC에서만** 됩니다 (설치 방법 `docs/GUIDE_DETAIL.md` 1장, 수십 GB). 설치가 어려우면 Zybo 쪽 수정(아래 2번 산불 위치, 3번 2차 판단, 4번 JPEG 품질)은 **고칠 값을 정리해서 Vitis가 있는 PC에 빌드를 부탁**하세요. 빌드 순서: `zybo\build.bat sw` → `zybo\make_sd.bat` → QSPI에 쓰기 (`prebuilt/zybo/sd/README.md`).
+> Zybo 빌드 없이 할 수 있는 방법: 산불 LED를 **지금 기본 위치(60°/180°/300°)에 맞춰 배치**하기, 2차 판단은 Zybo 콘솔 `ana`로 시험해 값만 정하기 (재부팅하면 사라짐). **Zybo를 바꾸면 BOOT.BIN을 다시 만들어 QSPI에 다시 써야** 배터리 운용에 반영됩니다 (`prebuilt/zybo/sd/README.md`).
+
+### 1. 태양 LED 배치 · 조도 기준 → 다시 올릴 보드: 없음 (기본값을 바꾸면 EPS Uno)
+| 무엇 | 바로 바꾸기 (재부팅하면?) | 코드 기본값 |
+|---|---|---|
+| 일식 기준 조도 | EPS 시리얼 `thr N` (사라짐) | `uno_eps/uno_eps.ino` 31줄 `thr = 300` |
+| 일식 각도 구간 | 테스트베드 `ecl A L` (EEPROM에 남음) | `uno_testbed/uno_testbed.ino` 50줄 `eclStartDeg = 131, eclLenDeg = 126` |
+| 패스 폭 | 테스트베드 `pass D` (남음) | `uno_testbed/uno_testbed.ino` 55줄 `passDeg = 27` |
+| 태양 LED 핀 | — | `uno_testbed/uno_testbed.ino` 22줄 `SUN_PIN[]` |
+| GUI 지도의 일식 표시 | — | `pc_tools/p3_gui.py` 34줄 `ECL` (지금 0.50/0.35 → 테스트베드 131°/126°에 맞추기) |
+
+### 2. 산불 LED 배치 → 다시 올릴 보드: **Zybo** (+ PC GUI)
+| 무엇 | 파일 |
 |---|---|
-| 태양 LED 배치·조도 기준 | 없음 (EPS `thr`, 테스트베드 `ecl A L`) — 기본값을 바꾸려면 EPS Uno |
-| 산불 LED 배치 | Zybo (산불 위치 각도 기본 60/180/300°, `cal A`는 재부팅하면 사라짐) |
-| 카메라 학습·인식 | Nucleo(1차 판단), Zybo(2차 판단) |
-| 사진 압축률 | Zybo / 해상도까지: Nucleo + Zybo + 지상국 Uno (+ PC) |
-| 관제 GUI | 없음 (PC). 새 값 표시 → TM 칸 추가 → Zybo + 지상국 Uno |
+| 산불 위치 A/B/C 각도 (Zybo 기준, 0° = 패스 시작 AOS, 시간이 지날수록 커짐) | `zybo/sw/src/zapp.c` 851줄 `g_sat.site_deg[0] = 60; … 180; … 300;` |
+| 위치별 위도·경도 (경보에 실리는 좌표) | `zybo/sw/src/zapp.c` 50~51줄 `s_site_lat[]`, `s_site_lon[]` |
+| 각도 → A/B/C 고르기 | `zybo/sw/src/zapp.c` `nearest_site()` (201줄) |
+| GUI 지도의 산불 위치 | `pc_tools/p3_gui.py` 33줄 `SITE_DEG` (Zybo 값과 같게) |
+| 산불 LED 핀 | `uno_testbed/uno_testbed.ino` 23줄 `FIRE_PIN[]` (D9 A, D10 B, D11 C) |
 
-Zybo를 바꾸면 **BOOT.BIN을 다시 만들어 QSPI에 다시 써야** 배터리 운용에 반영됩니다.
+각도 재는 법: 회전 중 LED A가 카메라 정면일 때 Zybo 콘솔 `cal A` → 출력된 deg를 위 851줄과 GUI 33줄에 적기. (테스트베드 각도와 Zybo 각도는 기준·방향이 다름: Zybo deg ≈ 테스트베드 AOS 각도(약 25.7°) − 테스트베드 각도)
+
+### 3. 카메라 학습·인식 → 다시 올릴 보드: **Nucleo**(1차), **Zybo**(2차)
+| 무엇 | 파일 | 바로 시험 |
+|---|---|---|
+| 빨강 판정 기준값 | `nucleo/src/cam.c` 15~16줄 `g_red_min = 150, g_red_margin = 60`, `g_red_pixels_min = 1` | Nucleo `thr <min> <margin> [pixels]` |
+| 픽셀이 빨강인지 | `nucleo/src/cam.c` 230줄 부근 (판정식) | |
+| 프레임 읽기·32×24 줄이기·빨간 점 찾기 | `nucleo/src/cam.c` `cam_read_frame()` (246줄) | |
+| 2차 판단 (깜빡임·크기·프레임 수) | `zybo/sw/src/zapp.c` 37줄 `g_ana = {…}`, `analysis_task()` (503줄) | Zybo `ana <frames> <flicker> <area_min> <area_max> <window_ms>` |
+| 학습용 사진 모으기 | `pc_tools/cam_tuner.py` (Nucleo USB `stream on`, PNG+CSV 기록) | |
+
+### 4. 사진 해상도 · 압축률 → 압축률만: **Zybo** / 해상도까지: **Nucleo + Zybo + 지상국 Uno** (+ PC)
+| 무엇 | 파일 |
+|---|---|
+| JPEG 품질 (q = 10에서 시작, 너무 크면 낮춤) | `zybo/sw/src/zapp.c` `photo_jpeg_if_ready()` 700~702줄 `int q = 10` |
+| JPEG 인코더 | `zybo/sw/src/zjpeg.c` |
+| 원본 해상도 (160×120), 조각 크기, 최대 조각 수 | `common/p3_proto.h` 142~148줄 `P3_FULL_W/H`, `P3_FULL_CHUNK_DATA`, `P3_NACK_BYTES`(조각 192개까지) — 바꾸면 이 파일을 쓰는 보드 모두 다시 빌드 |
+| 카메라 해상도 설정 | `nucleo/inc/board.h` 50줄 `CAM_QVGA_DEFAULT`, 원본 보내기 `nucleo/src/app_rtos.c` `send_full()` (137줄) |
+| 지상국 조각 받기·재요청 | `uno_ground/uno_ground.ino` `case P3_T_PHOTO_INFO` (187줄)~NACK (206줄) |
+| PC에서 JPEG 머리 다시 만들기·조립 | `pc_tools/p3_photo.py` `jpeg_header()` (42줄) |
+| 사진을 언제 찍나 | `zybo/sw/src/zapp.c` 556줄 `full_req = 1` (산불 확정 뒤). 5초마다 자동 촬영은 `test/1212-auto-photo` 브랜치 |
+
+### 5. 관제 GUI → 다시 올릴 보드: 없음 (PC). 새 값을 띄우려면 Zybo + 지상국 Uno
+| 무엇 | 파일 |
+|---|---|
+| 화면 구성 (위 카드, 지도, 버튼) | `pc_tools/p3_gui.py` `_build_ops()` (155줄), 명령 버튼 176줄, `draw_map()` (179줄) |
+| TM 받아서 표시 | `pc_tools/p3_gui.py` `on_tm()` (243줄), 36줄 `RE_TM` |
+| TM에 새 값 넣기 (예: v1.3 조도) | ① `common/p3_proto.h` `P3_TM_*` 끝에 칸 추가 (109줄 `P3_TM_LIGHT` 참고) ② `zybo/sw/src/zapp.c` `tm_task()` (604줄) ③ `uno_ground/uno_ground.ino` TM 출력 (`" ldr="` 줄) ④ `p3_gui.py` `on_tm()` |
