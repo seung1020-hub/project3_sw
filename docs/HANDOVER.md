@@ -4,17 +4,19 @@
 **보내는 곳: 코드 담당에게 카톡 개인톡.** "무엇을 했고 → 어떻게 됐는지" 한 줄 + 아래 표의 파일을 같이 보내 주세요. 큰 폴더 zip(카메라 데이터 등)은 카톡 용량에 걸리면 구글 드라이브·OneDrive 링크로.
 코드나 보드 프로그램은 건드리지 않아도 됩니다.
 
+바로가기: [zybo](../zybo) · [nucleo](../nucleo) · [uno_eps](../uno_eps) · [uno_ground](../uno_ground) · [uno_testbed](../uno_testbed) · [pc_tools](../pc_tools) · [prebuilt](../prebuilt) · [docs](.) · [CAMERA_TRAINING](CAMERA_TRAINING.md) · [GUIDE_DETAIL](GUIDE_DETAIL.md)
+
 ## 0. 준비 (한 번)
 
 1. 이 저장소 받기: 첫 화면 README의 **v1.3 zip**
 2. Python 3 설치 → 명령 프롬프트에서 `python -m pip install pyserial pillow`
-3. 배선·보드 설명: `docs/GUIDE_DETAIL.pdf` 2장 (전체 핀맵). **보드별 핀맵은 각 폴더 README에도** 있습니다 — `zybo/`, `nucleo/`, `uno_eps/`, `uno_ground/`, `uno_testbed/` (GitHub에서 폴더를 열면 아래에 바로 보임, 테스트베드 자세한 배선은 `uno_testbed/WIRING.md`)
+3. 배선·보드 설명: [`docs/GUIDE_DETAIL.pdf`](GUIDE_DETAIL.pdf) 2장 (전체 핀맵). **보드별 핀맵은 각 폴더 README에도** 있습니다 — [`zybo/`](../zybo), [`nucleo/`](../nucleo), [`uno_eps/`](../uno_eps), [`uno_ground/`](../uno_ground), [`uno_testbed/`](../uno_testbed) (GitHub에서 폴더를 열면 아래에 바로 보임, 테스트베드 자세한 배선은 [`uno_testbed/WIRING.md`](../uno_testbed/WIRING.md))
 4. 화면 두 개를 띄우는 법
 
 | 화면 | 띄우는 법 | 로그가 저장되는 곳 |
 |---|---|---|
-| **관제 GUI** (위성 상태·조도·경보·사진) | `pc_tools\run_gui.bat COMx` (지상국 Uno 포트) | `pc_tools/logs/gui_날짜.log`, 사진 `pc_tools/photos/` |
-| **로그 모니터** (USB로 꽂힌 보드 전부) | `pc_tools\run_monitor.bat COMa COMb …` | `pc_tools/logs/session_날짜.log` |
+| **관제 GUI** (위성 상태·조도·경보·사진) | [`pc_tools\run_gui.bat COMx`](../pc_tools/run_gui.bat) (지상국 Uno 포트) | `pc_tools/logs/gui_날짜.log`, 사진 `pc_tools/photos/` |
+| **로그 모니터** (USB로 꽂힌 보드 전부) | [`pc_tools\run_monitor.bat COMa COMb …`](../pc_tools/run_monitor.bat) | `pc_tools/logs/session_날짜.log` |
 
 보드에 명령 보내기 (아래 "테스트베드 시리얼 `run 100`" 등): 로그 모니터 아래 입력창에 `tst run 100`, `tst ang`, `eps status`처럼 [보드] + 명령 (또는 `COM6 ang`처럼 포트 이름). COM 번호는 장치 관리자 → 포트에서 확인. 한 포트는 한 프로그램만 열 수 있습니다 (Arduino IDE 시리얼 모니터는 닫기).
 
@@ -30,7 +32,7 @@
 - 측정: 원판을 손으로 돌려 **각 LED가 카메라 정면에 올 때** 테스트베드 시리얼에 `ang` → `deg=○○` 읽기.
 - **보낼 것**: "A = ○○°, B = ○○°, C = ○○°" + 사진. (위성 쪽 각도로 바꾸는 건 코드 담당)
 
-### ③ 카메라 학습 · 산불 인식 (자세히는 `docs/CAMERA_TRAINING.md`)
+### ③ 카메라 학습 · 산불 인식 (자세히는 [`docs/CAMERA_TRAINING.md`](CAMERA_TRAINING.md))
 - 준비: **위성 보드 3개(Zybo, Nucleo, EPS)를 모두 PC 쪽 USB(허브 파란 포트)에** 꽂기.
   - 전원이 같아야 GND가 확실히 이어집니다. Nucleo만 PC, 나머지는 보조배터리처럼 **섞어 쓰면 통신이 안 될 수 있어요** (12/15에 GND 선만으로는 해결 확인 못 함).
   - Nucleo는 **JP5 점퍼 = U5V**, EPS에서 오는 5V(E5V) 선은 빼기 (전원이 두 군데서 들어가지 않게).
@@ -40,8 +42,8 @@
   - **멈춘 상태 (보충)**: 원판을 손으로 돌려 멈추고 찍기 → 정답이 확실한 깨끗한 예시, 까다로운 오탐 각도(태양 반사가 렌즈에 딱 들어오는 곳, 빨간 물체)를 일부러 많이. 시간이 없으면 생략해도 됨.
   - 회전할 때 USB 선(3가닥을 한 묶음으로): **원판 중심 바로 위에서 늘어뜨리면** 감기지 않고 꼬이기만 해서 몇 바퀴 버팀. 2~3바퀴마다 멈추고 원판을 손으로 반대로 돌려 풀기.
 - 데이터 모으기 (상황 이름 = label):
-  - `pc_tools\cam_tuner.bat COMx` → 상황 이름 넣고 **기록** → 32×24 사진 + 판정 값(CSV)
-  - `python pc_tools\cam_dump.py COMx fire_A` → **160×120 원본** (Enter마다 1장)
+  - [`pc_tools\cam_tuner.bat COMx`](../pc_tools/cam_tuner.bat) → 상황 이름 넣고 **기록** → 32×24 사진 + 판정 값(CSV)
+  - [`python pc_tools\cam_dump.py COMx fire_A`](../pc_tools/cam_dump.py) → **160×120 원본** (Enter마다 1장)
   - 상황: 산불 A/B/C 켬, 산불 끔, **태양 LED가 렌즈에 직접(12/15 오탐 원인)**, 실내등 켬/끔, 빨간 물체, 회전 중
 - 시험: 회전시키며 관제 GUI에 **산불 경보가 맞게 뜨는지 / 엉뚱하게 뜨는지** 기록. 값을 다 정한 뒤 마지막 확인은 위성 전체를 보조배터리로 (경보는 무선으로 옴).
 - **보낼 것**: `pc_tools/tuning/<날짜>/` 폴더 zip (frames.csv + 사진), `pc_tools/dataset/` 폴더 zip, GUI·모니터 로그, "상황별로 경보가 떴다/안 떴다" 표.
