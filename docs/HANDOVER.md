@@ -8,7 +8,7 @@
 
 1. 이 저장소 받기: 첫 화면 README의 **v1.3 zip**
 2. Python 3 설치 → 명령 프롬프트에서 `python -m pip install pyserial pillow`
-3. 배선·보드 설명: `docs/GUIDE_DETAIL.pdf` 2장 (전체 핀맵), 테스트베드는 `uno_testbed/README.md`
+3. 배선·보드 설명: `docs/GUIDE_DETAIL.pdf` 2장 (전체 핀맵). **보드별 핀맵은 각 폴더 README에도** 있습니다 — `zybo/`, `nucleo/`, `uno_eps/`, `uno_ground/`, `uno_testbed/` (GitHub에서 폴더를 열면 아래에 바로 보임, 테스트베드 자세한 배선은 `uno_testbed/WIRING.md`)
 4. 화면 두 개를 띄우는 법
 
 | 화면 | 띄우는 법 | 로그가 저장되는 곳 |
