@@ -43,6 +43,34 @@
 
 **설치가 안 되거나 위 3~5에서 실패하면** → 코드 담당에게 카톡: 설치 화면 캡처나 [`zybo/logs/`](../zybo) 의 `vitis.log`·`vivado.log`·`run.log`·`flash_qspi.log` + Zybo에서 바꾸고 싶은 것. 코드 담당이 반영해서 올려 줍니다.
 
+## 0-2. 자주 쓰는 명령 (로그 모니터 검은 창에 입력)
+
+[`pc_tools`](../pc_tools) 폴더 → **`run_monitor` 더블클릭** (Python만 있으면 됨, 꽂힌 COM 포트 자동) → 검은 창에 `[보드] 명령` 치고 Enter.
+보드: `tst` 테스트베드, `eps` EPS, `nuc` Nucleo, `zyb` Zybo, `gnd` 지상국 (또는 `COM6 ang`처럼 포트 이름). 그 보드가 USB로 꽂혀 있어야 하고, PuTTY·아두이노 시리얼 모니터는 닫기. 끝낼 때 `quit`.
+
+| 보드 | 명령 | 하는 일 |
+|---|---|---|
+| 테스트베드 | `tst run 100` | 모터 + 태양 켜고 회전 (PWM 1~255, 100이면 한 바퀴 약 22초) |
+| | `tst speed 60` | 모터만 (태양 그대로) |
+| | `tst stop` / `tst all off` | 모터 멈춤 / 모터·태양·산불 전부 끔 |
+| | `tst sun on` / `tst sun off` | 태양 LED |
+| | `tst s r` / `tst s A`, `s BC`, `s ABC` / `tst s 0` | 산불 무작위 / 위치 지정 / 끔 |
+| | `tst ang` | 지금 각도·센서 상태 (`MD=1`, AGC 60~130이면 정상) |
+| | `tst zero mid` | 지금 위치 = 패스 한가운데로 영점 |
+| | `tst pass 27` / `tst ecl 131 126` | 패스 폭(도) / 일식 시작각·길이 |
+| | `tst status` | 전체 상태 (PWM, 태양, 산불, 한 바퀴, 패스, 각도) |
+| EPS | `eps status` | 조도값(ldr)·기준(thr)·배터리 |
+| | `eps thr 250` | 일식 기준 조도 |
+| Nucleo | `nuc status` | 프레임·카메라 상태 |
+| | `nuc thr 150 60 1` | 빨강 판정 기준 (min, margin, pixels) |
+| | `nuc snap` / `nuc cam bar on`·`off` | 사진 한 장 / 컬러바 시험 |
+| Zybo | `zyb status` / `zyb clear` | 모드·링크·경보 / SAFE 해제 |
+| | `zyb ana 3 12 1 300 1500` | 2차 판단 기준 (프레임 수, 깜빡임, 최소 크기, 최대 크기, 시간 ms) |
+| 지상국 | `gnd status` / `gnd ping` | 지상국 상태 / 위성까지 무선 왕복 |
+
+- **테스트베드 `zero`·`pass`·`ecl`은 보드에 저장**돼서 껐다 켜도 남습니다. 나머지(`thr`, `ana` 등)는 **껐다 켜면 원래대로** → 정한 값은 적어 두고 코드에 반영 (Zybo `ana`는 Zybo 요청).
+- 관제 GUI를 같이 띄우면 GUI가 지상국 포트를 먼저 잡으니, 모니터는 `pc_tools` 주소창에 `cmd` → `run_monitor.bat COM6 COM11`처럼 지상국만 빼고 실행.
+
 ## 1. 작업별로 할 일
 
 **줄 번호는 v1.3 기준** (코드가 바뀌면 변수·함수 이름으로 찾기). 아래 **Zybo 요청**은 Vitis가 있으면 직접 하고, 없으면 코드 담당에게 카톡으로.
