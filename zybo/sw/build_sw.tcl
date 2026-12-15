@@ -11,6 +11,16 @@ if {[string first " " $ws] >= 0} {
 }
 set xsa   "$root/out/p3_zybo.xsa"
 set src   "$here/src"
+# v1.3: a fresh GitHub download has no zybo/out (gitignored) -> copy the hardware files (xsa, bit, ps7_init)
+#  from prebuilt/zybo so 'build.bat sw' works without the Vivado step (run full build.bat only after pin/PL changes)
+set pre "[file normalize "$root/../prebuilt/zybo"]"
+if {![file exists $xsa] && [file exists "$pre/p3_zybo.xsa"]} {
+    file mkdir "$root/out"
+    foreach f {p3_zybo.xsa p3_zybo.bit ps7_init.tcl} {
+        if {[file exists "$pre/$f"]} { file copy -force "$pre/$f" "$root/out/$f" }
+    }
+    puts "P3_SW: out/ had no hardware files -> copied p3_zybo.xsa, p3_zybo.bit, ps7_init.tcl from prebuilt/zybo"
+}
 if {![file exists $xsa]} { puts "P3_SW_ERROR: $xsa not found. Run hardware step first -> docs E-ZYB-XSA"; exit 1 }
 
 file delete -force $ws
