@@ -9,6 +9,8 @@
 
 누르면 바로 zip이 받아집니다. (위 초록색 **Code** → **Download ZIP** 도 같음)
 
+> **v1.1 상태 (12/12)**: 보드 4대 연결·산불 경보·고화질 사진 무선 전송까지 확인. 아직 안 된 것(회전판 구동, 일식 기준값, 객체 인식, Zybo SD 부팅 등)은 `docs/CHANGELOG.md`의 "v1.1 최종 상태".
+
 **처음이면 `docs/TEAM_GUIDE.pdf` (그림 안내서) 또는 `docs/GUIDE_QUICK.pdf` (한 장) → 자세히는 `docs/GUIDE_DETAIL.pdf`.**
 버전별 변경은 `docs/CHANGELOG.md`, 설계는 `docs/Project3_SW_설계서_v2.pdf`, 시험 방법은 `docs/Project3_SW_버전별_실행가이드.pdf`.
 
@@ -35,7 +37,7 @@
 | 로그를 한 화면에 | `pc_tools/run_monitor.bat` |
 | 에러 뜻 | `docs/ERROR_CODES.md` |
 | 회로도 (v2) / 바뀐 점 | `docs/CIRCUIT_v2.pdf`, `docs/PIN_CHANGES.md` |
-| 문제 알리기·코드 올리기 | GitHub 이슈·PR (`docs/GUIDE_DETAIL.md` 11장) |
+| 문제 알리기·코드 올리기 | GitHub 이슈·PR — 쉬운 방법은 `docs/HOW_TO_UPDATE.md` (자세히는 `docs/GUIDE_DETAIL.md` 11장) |
 | AI에게 물어보기 | `docs/GUIDE_DETAIL.md` 9장 |
 
 검증 상태(v1.0): Nucleo·Uno는 컴파일 완료(완성 파일 포함), PL watchdog은 시뮬레이션 통과, Zybo 소스는 문법 검사 통과 (Vivado/Vitis 실제 빌드는 `build.bat`으로 처음 실행). 실제 보드 동작은 가이드 4~6장 점검으로 확인합니다.

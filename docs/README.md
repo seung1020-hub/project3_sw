@@ -2,6 +2,7 @@
 
 | 파일 | 내용 |
 |---|---|
+| `HOW_TO_UPDATE.md` | **GitHub에 수정 올리기 · CHANGELOG 쓰기 (AI 프롬프트 포함)** |
 | `CHANGELOG.md` | 버전별 변경 내용 |
 | `Project3_SW_설계서_v2.pdf` | 소프트웨어 설계서 |
 | `CHANGES_FROM_EASY_GUIDE.md` | 처음 쉬운설명서 → 설계서 v2 달라진 점 |
