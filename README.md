@@ -55,11 +55,11 @@
 
 ## 인수인계
 
-**통합팀 → [`docs/HANDOVER.md`](docs/HANDOVER.md)** (작업별로 할 일과 **보낼 로그·사진·값**, 자주 겪은 문제). 코드는 코드 담당이 고치고, 통합팀은 배치·측정하고 로그를 보내 주면 됩니다.
+**통합팀 → [`docs/HANDOVER.md`](docs/HANDOVER.md)** (작업별로 할 일, 고칠 파일, 자주 겪은 문제). **Zybo를 뺀 나머지(Nucleo, Uno 3대, 관제 GUI)는 통합팀이 직접 고치고**, Zybo 수정만 코드 담당에게 카톡으로 요청합니다 (Zybo 빌드는 Vivado/Vitis PC에서만 됨). Nucleo 빌드는 [`nucleo/build.bat`](nucleo/build.bat).
 카메라 데이터 모으기 자세히: [`docs/CAMERA_TRAINING.md`](docs/CAMERA_TRAINING.md). 로그는 `pc_tools/logs/`(관제 GUI·모니터가 자동 저장), 사진은 `pc_tools/photos/`.
 
 <details>
-<summary><b>코드 담당 참고: 작업별로 고칠 파일·줄과 다시 올릴 보드</b> (펼치기)</summary>
+<summary><b>작업별로 고칠 파일·줄과 다시 올릴 보드 (전체 표)</b> (펼치기)</summary>
 
 
 줄 번호는 v1.3 기준입니다 (코드가 바뀌면 함수·변수 이름으로 찾으세요).
@@ -112,8 +112,8 @@
 ### 5. 관제 GUI → 다시 올릴 보드: 없음 (PC). 새 값을 띄우려면 Zybo + 지상국 Uno
 | 무엇 | 파일 |
 |---|---|
-| 화면 구성 (위 카드, 지도, 버튼) | `pc_tools/p3_gui.py` `_build_ops()` (155줄), 명령 버튼 176줄, `draw_map()` (179줄) |
-| TM 받아서 표시 | `pc_tools/p3_gui.py` `on_tm()` (243줄), 36줄 `RE_TM` |
+| 화면 구성 (위 카드, 지도, 버튼) | `pc_tools/p3_gui.py` `_build_ops()` (159줄), 명령 버튼 180줄, `draw_map()` (183줄) |
+| TM 받아서 표시 | `pc_tools/p3_gui.py` `on_tm()` (247줄), 36줄 `RE_TM` |
 | TM에 새 값 넣기 (예: v1.3 조도) | ① `common/p3_proto.h` `P3_TM_*` 끝에 칸 추가 (109줄 `P3_TM_LIGHT` 참고) ② `zybo/sw/src/zapp.c` `tm_task()` (604줄) ③ `uno_ground/uno_ground.ino` TM 출력 (`" ldr="` 줄) ④ `p3_gui.py` `on_tm()` |
 
 </details>

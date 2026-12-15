@@ -376,7 +376,7 @@ E5V 핀: 왼쪽 긴 헤더 CN7의 **안쪽 줄 6번**(위에서 3번째, "E5V" �
 | 보드 | 방법 |
 |---|---|
 | Uno | Arduino IDE에서 `.ino` 열고 업로드 (`common/p3_proto.*`를 고쳤으면 각 Uno 폴더에 복사) |
-| Nucleo | (a) STM32CubeIDE: File → Import → C/C++ → Existing Code as Makefile Project → `nucleo` 폴더, Toolchain "MCU ARM GCC" → Build → `build/p3_nucleo.bin` 드래그 (b) arm-none-eabi-gcc가 있으면 `nucleo` 폴더에서 `make` |
+| Nucleo | **(쉬움) STM32CubeIDE를 설치해 두고 `nucleo\build.bat flash`** (그 안의 GCC·make로 빌드 → NODE_F103RB에 복사, v1.3) / (a) STM32CubeIDE: File → Import → C/C++ → Existing Code as Makefile Project → `nucleo` 폴더, Toolchain "MCU ARM GCC" → Build → `build/p3_nucleo.bin` 드래그 (b) arm-none-eabi-gcc가 있으면 `nucleo` 폴더에서 `make` |
 | Zybo | `zybo\build.bat sw` (소스만) / `zybo\build.bat` (핀·하드웨어 바꿨을 때) → `run.bat` |
 | 핀 바꾸기 | Nucleo `nucleo/inc/board.h`, Zybo `zybo/hw/p3_zybo.xdc`, Uno 각 `.ino` 맨 위 `#define` |
 

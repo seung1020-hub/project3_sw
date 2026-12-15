@@ -26,7 +26,8 @@ FreeRTOS 버전(`src/app_rtos.c`)과 비교용 Polled loop 버전(`src/app_super
 D0·D1(PA3·PA2)은 PC USB 콘솔이라 쓰지 않습니다.
 
 ## 올리기
-`prebuilt/p3_nucleo.bin`을 **NODE_F103RB** 드라이브에 복사 (USB로 켠 상태, JP5 = U5V). 빌드: `Makefile` (STM32CubeIDE 툴체인 `make`).
+`prebuilt/p3_nucleo.bin`을 **NODE_F103RB** 드라이브에 복사 (USB로 켠 상태, JP5 = U5V).
+코드를 고쳤으면 **`build.bat flash`** (STM32CubeIDE를 설치해 두면 그 안의 GCC·make를 찾아 빌드 → NODE_F103RB에 복사). `build.bat` = 빌드만, `build.bat clean`.
 
 ## 콘솔 명령 (ST-LINK COM, 115200)
 `status` `tasks` `cam`(재초기화) `cam bar on|off`(컬러바) `cam qvga|qqvga` `cam sim on|off` `snap`(한 장) `stream on|off`(매 프레임, `pc_tools/cam_tuner.py`용) `thr <min> <margin> [pixels]`(빨강 기준, 재부팅하면 기본값) `fire`(가짜 산불) `ping` `reg r|w` `log 0..3` `meas reset`

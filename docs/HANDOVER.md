@@ -1,67 +1,81 @@
 # 인수인계 — 통합팀 안내 (v1.3 · 12/15)
 
-**원칙: 코드는 코드 담당이 고칩니다. 통합팀은 ① 배치·측정하고 ② 로그·사진·값을 보내 주시면 됩니다.**
-**보내는 곳: 코드 담당에게 카톡 개인톡.** "무엇을 했고 → 어떻게 됐는지" 한 줄 + 아래 표의 파일을 같이 보내 주세요. 큰 폴더 zip(카메라 데이터 등)은 카톡 용량에 걸리면 구글 드라이브·OneDrive 링크로.
-코드나 보드 프로그램은 건드리지 않아도 됩니다.
+**원칙: Zybo를 뺀 나머지(Nucleo, Uno 3대, 관제 GUI)는 통합팀이 직접 고치고 올립니다. Zybo 수정이 필요할 때만 코드 담당에게 요청합니다.**
+(Zybo 빌드는 Vivado/Vitis가 설치된 PC에서만 되기 때문)
+
+**요청하는 곳: 코드 담당에게 카톡 개인톡.** 보낼 때는 "무엇을 바꾸고 싶은지 + 정한 값" 한 줄이면 됩니다 (아래 각 작업의 **Zybo 요청** 줄). 문제가 생겨 도움이 필요할 때만 로그를 같이 보내 주세요.
 
 바로가기: [zybo](../zybo) · [nucleo](../nucleo) · [uno_eps](../uno_eps) · [uno_ground](../uno_ground) · [uno_testbed](../uno_testbed) · [pc_tools](../pc_tools) · [prebuilt](../prebuilt) · [docs](.) · [CAMERA_TRAINING](CAMERA_TRAINING.md) · [GUIDE_DETAIL](GUIDE_DETAIL.md)
 
 ## 0. 준비 (한 번)
 
-1. 이 저장소 받기: 첫 화면 README의 **v1.3 zip**
-2. Python 3 설치 → 명령 프롬프트에서 `python -m pip install pyserial pillow`
-3. 배선·보드 설명: [`docs/GUIDE_DETAIL.pdf`](GUIDE_DETAIL.pdf) 2장 (전체 핀맵). **보드별 핀맵은 각 폴더 README에도** 있습니다 — [`zybo/`](../zybo), [`nucleo/`](../nucleo), [`uno_eps/`](../uno_eps), [`uno_ground/`](../uno_ground), [`uno_testbed/`](../uno_testbed) (GitHub에서 폴더를 열면 아래에 바로 보임, 테스트베드 자세한 배선은 [`uno_testbed/WIRING.md`](../uno_testbed/WIRING.md))
-4. 화면 두 개를 띄우는 법
+1. 이 저장소 받기: 첫 화면 README의 **v1.3 zip** (고친 코드를 올리는 법은 [`HOW_TO_UPDATE.md`](HOW_TO_UPDATE.md))
+2. Python 3 → `python -m pip install pyserial pillow`
+3. 보드별 프로그램 도구
 
-| 화면 | 띄우는 법 | 로그가 저장되는 곳 |
+| 보드 | 고칠 파일 | 빌드·올리기 |
+|---|---|---|
+| Uno 3대 (EPS, 지상국, 테스트베드) | 각 폴더 `.ino` | **Arduino IDE** (보드 Arduino Uno, 라이브러리 **FreeRTOS(feilipu)**, **AltSoftSerial**) → 업로드. 업로드 전 시리얼 모니터 닫기, 테스트베드는 모터 전원 끄기 |
+| Nucleo | [`nucleo/src/`](../nucleo/src) | **STM32CubeIDE 설치**(무료, 툴체인만 씀) → [`nucleo\build.bat flash`](../nucleo/build.bat) (빌드 + NODE_F103RB 드라이브에 복사). Nucleo USB 연결, **JP5 = U5V** |
+| 관제 GUI | [`pc_tools/p3_gui.py`](../pc_tools/p3_gui.py) | Python. `pc_tools\run_gui.bat COMx` |
+| Zybo | — | **코드 담당에게 요청** |
+
+4. 배선·보드 설명: [`GUIDE_DETAIL.pdf`](GUIDE_DETAIL.pdf) 2장 (전체 핀맵). **보드별 핀맵·명령은 각 폴더 README에도** 있습니다 — [`zybo/`](../zybo), [`nucleo/`](../nucleo), [`uno_eps/`](../uno_eps), [`uno_ground/`](../uno_ground), [`uno_testbed/`](../uno_testbed) (GitHub에서 폴더를 열면 아래에 바로 보임, 테스트베드 자세한 배선은 [`uno_testbed/WIRING.md`](../uno_testbed/WIRING.md))
+5. 화면 두 개
+
+| 화면 | 띄우는 법 | 로그 (문제 생기면 이 파일) |
 |---|---|---|
 | **관제 GUI** (위성 상태·조도·경보·사진) | [`pc_tools\run_gui.bat COMx`](../pc_tools/run_gui.bat) (지상국 Uno 포트) | `pc_tools/logs/gui_날짜.log`, 사진 `pc_tools/photos/` |
 | **로그 모니터** (USB로 꽂힌 보드 전부) | [`pc_tools\run_monitor.bat COMa COMb …`](../pc_tools/run_monitor.bat) | `pc_tools/logs/session_날짜.log` |
 
-보드에 명령 보내기 (아래 "테스트베드 시리얼 `run 100`" 등): 로그 모니터 아래 입력창에 `tst run 100`, `tst ang`, `eps status`처럼 [보드] + 명령 (또는 `COM6 ang`처럼 포트 이름). COM 번호는 장치 관리자 → 포트에서 확인. 한 포트는 한 프로그램만 열 수 있습니다 (Arduino IDE 시리얼 모니터는 닫기).
+로그 모니터 아래 입력창에 `tst run 100`, `tst ang`, `eps status`처럼 [보드] + 명령 (또는 `COM6 ang`). COM 번호는 장치 관리자 → 포트. 한 포트는 한 프로그램만 열 수 있습니다.
 
-## 1. 작업별로 할 일과 보낼 것
+## 1. 작업별로 할 일
 
-### ① 태양 LED 배치 · 조도센서
-- 할 일: 태양 LED 4개를 회전판 둘레(지도 띠 아래)에 배치하고, 위성 EPS의 조도센서가 LED를 정면으로 보게 맞추기.
-- 측정: 테스트베드 시리얼 `run 100`으로 3바퀴 → 관제 GUI "조도센서" 카드 값을 **태양 켜짐 구간 / 일식 구간**에서 각각 읽기.
-- **보낼 것**: GUI 로그(`pc_tools/logs/gui_*.log`, `ldr=` 값이 들어 있음) + "켜짐일 때 약 ○○, 일식일 때 약 ○○" 한 줄 + 배치 사진. → 기준값(지금 300)은 코드 담당이 정함.
+**줄 번호는 v1.3 기준** (코드가 바뀌면 변수·함수 이름으로 찾기).
 
-### ② 산불 LED 배치
-- 할 일: 산불 LED A·B·C를 지도 띠의 원하는 위치에 배치.
-- 측정: 원판을 손으로 돌려 **각 LED가 카메라 정면에 올 때** 테스트베드 시리얼에 `ang` → `deg=○○` 읽기.
-- **보낼 것**: "A = ○○°, B = ○○°, C = ○○°" + 사진. (위성 쪽 각도로 바꾸는 건 코드 담당)
+### ① 태양 LED 배치 · 조도센서 (Zybo 요청 없음)
+- 태양 LED 4개를 회전판 둘레(지도 띠 아래)에 배치하고, EPS 조도센서가 LED를 정면으로 보게.
+- `tst run 100`으로 3바퀴 → 관제 GUI "조도센서" 카드 값을 **태양 켜짐 / 일식** 구간에서 읽기 → 그 중간값을 기준으로.
+- 고칠 곳:
+  - 일식 기준 조도: EPS 시리얼 `thr N`으로 시험 → 정하면 [`uno_eps/uno_eps.ino`](../uno_eps/uno_eps.ino) 31줄 `thr = 300` 고쳐 업로드
+  - 일식 각도 구간: 테스트베드 `ecl A L` (EEPROM에 저장, 업로드 필요 없음). 기본값은 [`uno_testbed/uno_testbed.ino`](../uno_testbed/uno_testbed.ino) 50줄
+  - 관제 GUI 지도의 일식 표시: [`pc_tools/p3_gui.py`](../pc_tools/p3_gui.py) 34줄 `ECL` (지금 0.50/0.35 → 테스트베드 131°/126°에 맞추기)
 
-### ③ 카메라 학습 · 산불 인식 (자세히는 [`docs/CAMERA_TRAINING.md`](CAMERA_TRAINING.md))
-- 준비: **위성 보드 3개(Zybo, Nucleo, EPS)를 모두 PC 쪽 USB(허브 파란 포트)에** 꽂기.
-  - 전원이 같아야 GND가 확실히 이어집니다. Nucleo만 PC, 나머지는 보조배터리처럼 **섞어 쓰면 통신이 안 될 수 있어요** (12/15에 GND 선만으로는 해결 확인 못 함).
-  - Nucleo는 **JP5 점퍼 = U5V**, EPS에서 오는 5V(E5V) 선은 빼기 (전원이 두 군데서 들어가지 않게).
-  - 로그 모니터로 세 보드 로그를 같이 볼 수 있음 (`run_monitor.bat COM10 COM11 COM13` 등).
-- 데이터는 **두 가지로 나눠** 모읍니다:
-  - **모터로 회전 (우선, 대부분)**: 실제 운용 속도(`tst run 100`, 한 바퀴 약 22초) 위주로, 느리게(`run 60`)도 조금 → 실제로 카메라가 보는 장면. 2차 판단(몇 프레임 동안 보이나·깜빡임)과 태양 LED가 지나갈 때 오탐은 회전으로만 배울 수 있음.
-  - **멈춘 상태 (보충)**: 원판을 손으로 돌려 멈추고 찍기 → 정답이 확실한 깨끗한 예시, 까다로운 오탐 각도(태양 반사가 렌즈에 딱 들어오는 곳, 빨간 물체)를 일부러 많이. 시간이 없으면 생략해도 됨.
-  - 회전할 때 USB 선(3가닥을 한 묶음으로): **원판 중심 바로 위에서 늘어뜨리면** 감기지 않고 꼬이기만 해서 몇 바퀴 버팀. 2~3바퀴마다 멈추고 원판을 손으로 반대로 돌려 풀기.
-- 데이터 모으기 (상황 이름 = label):
-  - [`pc_tools\cam_tuner.bat COMx`](../pc_tools/cam_tuner.bat) → 상황 이름 넣고 **기록** → 32×24 사진 + 판정 값(CSV)
-  - [`python pc_tools\cam_dump.py COMx fire_A`](../pc_tools/cam_dump.py) → **160×120 원본** (Enter마다 1장)
-  - 상황: 산불 A/B/C 켬, 산불 끔, **태양 LED가 렌즈에 직접(12/15 오탐 원인)**, 실내등 켬/끔, 빨간 물체, 회전 중
-- 시험: 회전시키며 관제 GUI에 **산불 경보가 맞게 뜨는지 / 엉뚱하게 뜨는지** 기록. 값을 다 정한 뒤 마지막 확인은 위성 전체를 보조배터리로 (경보는 무선으로 옴).
-- **보낼 것**: `pc_tools/tuning/<날짜>/` 폴더 zip (frames.csv + 사진), `pc_tools/dataset/` 폴더 zip, GUI·모니터 로그, "상황별로 경보가 떴다/안 떴다" 표.
+### ② 산불 LED 배치 (Zybo 요청 1줄)
+- 산불 LED A·B·C를 지도 띠에 배치. 핀은 테스트베드 D9/D10/D11 ([`uno_testbed.ino`](../uno_testbed/uno_testbed.ino) 23줄 `FIRE_PIN`).
+- 원판을 손으로 돌려 **각 LED가 카메라 정면일 때** `tst ang` → `deg=○○` 읽기.
+- 관제 GUI 지도의 산불 위치: [`p3_gui.py`](../pc_tools/p3_gui.py) 33줄 `SITE_DEG`.
+- **Zybo 요청**: "산불 A = ○○°, B = ○○°, C = ○○° (테스트베드 각도)" → 코드 담당이 Zybo 각도로 바꿔 넣음 (`zapp.c` 851줄 `site_deg`, 기본 60/180/300°).
+  - 지금 기본 위치에 맞춰 배치하면 요청 필요 없음.
 
-### ④ 사진 해상도 · 압축률
-- 할 일: 관제 GUI로 내려온 사진(`pc_tools/photos/gui_photo*.jpg`)을 보고 어느 정도 화질이 필요한지 정하기. 같은 장면의 원본은 `cam_dump.py`로.
-- **보낼 것**: 내려온 사진 몇 장 + 같은 장면 원본 + "이 정도는 보여야 함" 메모. (참고: 지금은 160×120, JPEG 약 0.5 KB, 패스 한 번에 0.9초. 화질을 올리면 전송 시간이 늘어 패스 폭도 늘려야 함)
+### ③ 카메라 학습 · 산불 인식 (Nucleo는 직접, Zybo 2차 판단 값만 요청)
+- 순서 전체: [`CAMERA_TRAINING.md`](CAMERA_TRAINING.md). 데이터는 **회전 우선**(`tst run 100`), 멈춘 사진은 보충.
+- 학습 중에는 **위성 보드 3개 모두 PC USB**에 (전원 섞으면 통신 안 될 수 있음). Nucleo **JP5 = U5V**, EPS→E5V 선 빼기.
+- **오탐 원인 줄이기 (하드웨어)**: 카메라 시야에 들어오는 **빨강·깜빡이는 LED를 가리기** — 태양 LED 반사(12/15 오탐 원인), 보드의 전원·상태 LED(Nucleo LD1·LD2·LD3, Uno ON·L, EPS 부하·토큰 LED, Zybo LED), 지상국 RGB. 깜빡이는 빨간 LED는 2차 판단(깜빡임)까지 통과할 수 있음. 검은 테이프나 카메라 각도로.
+- 1차 판단(Nucleo, 직접): [`nucleo/src/cam.c`](../nucleo/src/cam.c) 15~16줄 기준값(`g_red_min`, `g_red_margin`, `g_red_pixels_min`), 판정식 `is_red()` 228줄, 프레임 처리 `cam_read_frame()` 246줄 → `nucleo\build.bat flash`. 시험은 Nucleo `thr <min> <margin> [pixels]`.
+- 2차 판단(Zybo): Zybo 콘솔 `ana <frames> <flicker> <area_min> <area_max> <window_ms>`로 시험 (Zybo USB를 PC에, 재부팅하면 사라짐).
+- **Zybo 요청**: 정한 `ana` 값 한 줄 (예: "`ana 3 15 2 200 1500`으로 기본값 바꿔 주세요"). 판단 방식 자체를 바꿔야 하면 무엇을 바꾸고 싶은지 설명.
 
-### ⑤ 관제 GUI 다듬기
-- 할 일: GUI를 써 보고 바꿀 점 정리.
-- **보낼 것**: 화면 캡처에 표시 + 바꾸고 싶은 점 목록 ("이 값을 크게", "이 버튼 추가" 등).
-- **레퍼런스도 같이**: 참고하고 싶은 화면 캡처나 링크 (예: 실제 위성 관제 화면, NASA **Open MCT**, **SatNOGS**, **Yamcs**·**COSMOS** 같은 관제 소프트웨어, 마음에 드는 대시보드). "이 화면의 이 부분처럼"이라고 표시해 주면 가장 좋음.
+### ④ 사진 해상도 · 압축률 (대부분 Zybo 요청)
+- 관제 GUI로 내려온 사진(`pc_tools/photos/gui_photo*.jpg`)과 같은 장면 원본([`cam_dump.py`](../pc_tools/cam_dump.py))을 비교해 필요한 화질 정하기.
+- **Zybo 요청**: "JPEG 품질 ○○로" (Zybo `zapp.c` `int q = 10`). 해상도(160×120)를 바꾸려면 Nucleo·Zybo·지상국을 같이 바꿔야 해서 코드 담당과 상의.
+- 참고: 화질을 올리면 전송 시간이 늘어 패스 폭(테스트베드 `pass D`)도 늘려야 함.
 
-## 2. 문제가 생기면 보낼 것
+### ⑤ 관제 GUI 다듬기 (직접)
+- [`pc_tools/p3_gui.py`](../pc_tools/p3_gui.py): 화면 구성 `_build_ops()` 159줄, 명령 버튼 180줄, 지도 `draw_map()` 183줄, TM 표시 `on_tm()` 247줄. `run_gui.bat --demo`로 보드 없이 화면 확인.
+- 참고할 레퍼런스: 실제 위성 관제 화면, NASA **Open MCT**, **SatNOGS**, **Yamcs**·**COSMOS**, 마음에 드는 대시보드.
+- 위성이 보내지 않는 새 값을 띄우려면 TM 칸 추가가 필요 → **Zybo 요청** ("TM에 ○○ 추가"). 지상국 출력([`uno_ground.ino`](../uno_ground/uno_ground.ino) `" ldr="` 줄 참고)과 GUI `on_tm()`은 직접.
+
+### 공통 주의
+- [`common/p3_proto.h`](../common/p3_proto.h)(통신 규칙)를 바꾸면 Zybo도 다시 빌드해야 합니다 → 바꾸기 전에 코드 담당과 상의. Uno 폴더의 `p3_proto.*`는 이 파일 복사본.
+- 고친 코드는 [`HOW_TO_UPDATE.md`](HOW_TO_UPDATE.md)대로 GitHub에 올리고 `CHANGELOG.md`에 한 줄.
+
+## 2. 도움이 필요할 때 보낼 것 (카톡 개인톡)
 
 | 상황 | 보낼 것 |
 |---|---|
-| 무엇이든 이상함 | 그때의 `pc_tools/logs/` 최신 파일 (gui, session) + 무엇을 하다가 그랬는지 한 줄 |
+| 무엇이든 이상함 | `pc_tools/logs/` 최신 파일 (gui, session) + 무엇을 하다가 그랬는지 한 줄 |
 | 보드 하나가 응답 없음 | 그 보드 USB를 PC에 꽂고 로그 모니터로 켤 때 나오는 줄 (배너, `[ERR]`) |
 | 배선 확인 | 꽂힌 곳이 글씨까지 보이게 찍은 사진 |
 

@@ -1,7 +1,7 @@
 # 카메라 학습·산불 인식 작업 안내 (인수인계, v1.3 · 12/15)
 
 목표: 회전판 위 위성 카메라가 **산불 LED(A·B·C)만 산불로 잡고**, 태양 LED 반사·조명·붉은 물체는 무시하게 만들기.
-핵심: **데이터 모으기와 값 맞춰 보기는 PC + Nucleo(USB)로** 합니다. 코드·보드 프로그램은 코드 담당이 고치니, 모은 데이터와 로그를 보내 주세요 (3-1장).
+핵심: **데이터 모으기·값 맞추기·Nucleo 코드 수정은 통합팀이 직접** (PC + Nucleo USB, `nucleo\build.bat flash`). **Zybo 쪽(2차 판단 값·방식)만 코드 담당에게 카톡으로 요청**합니다 (3-1장).
 
 ## 0. 지금 인식이 어떻게 돌아가나
 
@@ -74,27 +74,26 @@
 
 명령으로 바꾼 값은 **재부팅하면 기본값으로 돌아갑니다.** 정한 값을 꼭 적어 두세요.
 
-## 3-1. 보낼 것
+## 3-1. Zybo 요청 (카톡 개인톡, 이것만)
 
-| 보낼 것 | 위치 |
+| 요청 | 예 |
 |---|---|
-| 32×24 사진 + 판정 값 | `pc_tools/tuning/<날짜>/` 폴더 zip (`frames.csv` 포함) |
-| 160×120 원본 | `pc_tools/dataset/` 폴더 zip (label별 폴더) |
-| 경보가 맞게/엉뚱하게 뜬 기록 | `pc_tools/logs/` 의 gui·session 로그 + "상황별로 경보 떴다/안 떴다" 표 |
-| 명령으로 찾은 값 | 예: "`thr 170 70 2`, `ana 3 15 2 200 1500`일 때 오탐 0, 검출 9/10" |
+| 2차 판단 기본값 | "`ana 3 15 2 200 1500`으로 기본값 바꿔 주세요" (`zapp.c` 37줄 `g_ana`) |
+| 2차 판단 방식 | "깜빡임 말고 ○○도 보게" 같은 설명 + 근거 데이터 (회전 중 로그, `tuning` 폴더) |
+| CAND에 새 값 | Nucleo → Zybo 후보 정보에 값을 더 실어야 할 때 (Nucleo·Zybo·`common/p3_proto.h` 같이 바뀜) |
 
-## 4. (코드 담당 참고) 정한 값 넣기
+## 4. 정한 값 넣기
 
 | 보드 | 고칠 곳 | 빌드·올리기 | 누가 |
 |---|---|---|---|
-| Nucleo | `nucleo/src/cam.c` 15~16줄 기본값 | `nucleo`에서 `make` (STM32CubeIDE 툴체인) → `build/p3_nucleo.bin`을 NODE_F103RB에 복사, `prebuilt/p3_nucleo.bin`도 교체 | 직접 (1~2분) |
-| Zybo | `zybo/sw/src/zapp.c` 37줄 `g_ana` | `zybo\build.bat sw` → `zybo\make_sd.bat` → QSPI 쓰기 (`prebuilt/zybo/sd/README.md`) | **Vivado/Vitis 있는 PC에 부탁** |
+| Nucleo | `nucleo/src/cam.c` 15~16줄 기본값 | `nucleo\build.bat flash` (STM32CubeIDE 설치 필요, 빌드 + NODE_F103RB에 복사). 확정되면 `prebuilt/p3_nucleo.bin`도 교체 | **통합팀 직접** (1~2분) |
+| Zybo | `zybo/sw/src/zapp.c` 37줄 `g_ana` | `zybo\build.bat sw` → `zybo\make_sd.bat` → QSPI 쓰기 | **코드 담당에게 요청** (Vivado/Vitis PC) |
 
-## 5. (코드 담당 참고) 판정 방식을 바꿀 때
+## 5. 판정 방식을 바꿀 때
 
-- **Nucleo 쪽(추천: 직접 빌드 가능)**: `cam.c` `cam_read_frame()` (246줄)에서 FIFO를 한 픽셀씩 읽으며(268~282줄) 판정하고 32×24 RGB332 사진도 만듦. 판정식은 `is_red()` (228줄).
+- **Nucleo 쪽(통합팀 직접, 추천)**: `cam.c` `cam_read_frame()` (246줄)에서 FIFO를 한 픽셀씩 읽으며(268~282줄) 판정하고 32×24 RGB332 사진도 만듦. 판정식은 `is_red()` (228줄).
   - 제약: STM32F103 **RAM 20 KB** (v1.3에서 약 17 KB 사용, FreeRTOS 힙 포함), 프레임마다 처리 시간 수십 ms. → 신경망 모델은 어렵고 **색 범위·밝기 포화 제외·크기·모양 규칙**이 현실적. PC에서 `dataset`으로 규칙을 먼저 만들어 보고 옮기기.
-- **Zybo 쪽**: `analysis_task()`에서 여러 프레임의 CAND를 모아 판단. ARM A9라 계산 여유는 크지만 고칠 때마다 Vitis 빌드 필요 (개발 중에는 JP5 = JTAG, `build.bat sw` → `run.bat` 반복, 최종만 QSPI).
+- **Zybo 쪽(코드 담당에게 요청)**: `analysis_task()`에서 여러 프레임의 CAND를 모아 판단. ARM A9라 계산 여유는 크지만 고칠 때마다 Vitis 빌드 필요 (개발 중에는 JP5 = JTAG, `build.bat sw` → `run.bat` 반복, 최종만 QSPI).
 - CAND에 새 값을 실어야 하면 `common/p3_proto.h`(CAND 0x14)와 Nucleo·Zybo를 같이 고칩니다.
 
 ## 6. 참고
