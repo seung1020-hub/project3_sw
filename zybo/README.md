@@ -4,7 +4,7 @@ FreeRTOS(10 task + 2 timer) 임무 로직: 모드(BOOT/NOMINAL/LOWPWR/SAFE), 산
 
 - `hw/`: Vivado 블록 디자인 스크립트, 핀 배치(`p3_zybo.xdc`), `rtl/` PL watchdog·hardware trace Verilog
 - `sw/src/`: FreeRTOS 소스 (`zapp.c` 임무, `zhw.c` 하드웨어, `zcli.c` 명령, `zjpeg.c` JPEG, `ztest.c` 측정)
-- `build.bat` (처음 1번, `build.bat sw` = 소프트웨어만) → `run.bat` (JTAG로 올리고 실행) / `make_sd.bat` (PC 없이 부팅용 BOOT.BIN)
+- `build.bat` (처음 1번, `build.bat sw` = 소프트웨어만, GitHub에서 새로 받아도 됨) → `run.bat` (JTAG로 올리고 실행) / `make_sd.bat` (PC 없이 부팅용 BOOT.BIN) → `flash_qspi.bat` (BOOT.BIN을 QSPI에, JP5 = JTAG에서)
 
 ## 핀맵
 Pmod 번호: **"JD" 글자를 똑바로 볼 때 윗줄 `[3V3][GND][4][3][2][1]`** (맨 오른쪽이 1번, 옆에 "3V3 GND" 인쇄).
@@ -20,7 +20,7 @@ Pmod 번호: **"JD" 글자를 똑바로 볼 때 윗줄 `[3V3][GND][4][3][2][1]`*
 | JP5 | **JTAG** 개발 / **QSPI** v1.3 운용 / SD |
 
 ## PC 없이 운용 (v1.3)
-`prebuilt/zybo/sd/BOOT.BIN`을 QSPI에 씀 (JP5 = JTAG에서 `program_flash`, 끝나면 JP5 = QSPI, 전원 껐다 켜기). 자세히는 `prebuilt/zybo/sd/README.md`. **코드를 바꾸면 BOOT.BIN을 다시 만들어 QSPI에 다시 써야** 반영됩니다.
+`make_sd.bat`로 만든 BOOT.BIN(없으면 `prebuilt/zybo/sd/BOOT.BIN`)을 **`flash_qspi.bat`**로 QSPI에 씀 (JP5 = JTAG, 전원 껐다 켠 상태에서. 끝나면 JP5 = QSPI, 전원 껐다 켜기). 자세히는 `prebuilt/zybo/sd/README.md`. **코드를 바꾸면 BOOT.BIN을 다시 만들어 QSPI에 다시 써야** 반영됩니다.
 
 ## 콘솔 명령 (PROG/UART COM, 115200)
 `status` `tasks` `fault` `clear` `fire` `pass on|off` `nuc snap|fire|bar on|bar off` `ping nuc|gnd` `hc12 at` `wdt stop` `cal A|B|C`(지금 각도를 산불 위치로, 재부팅하면 기본 60/180/300°) `photos` `feat [hex]` `ana …`(2차 판단 기준) `trace [clear]` `inv [n]` `race [n]` `log 0..3`

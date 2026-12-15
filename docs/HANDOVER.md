@@ -1,7 +1,7 @@
 # 인수인계 — 통합팀 안내 (v1.3 · 12/15)
 
-**원칙: Zybo를 뺀 나머지(Nucleo, Uno 3대, 관제 GUI)는 통합팀이 직접 고치고 올립니다. Zybo 수정이 필요할 때만 코드 담당에게 요청합니다.**
-(Zybo 빌드는 Vivado/Vitis가 설치된 PC에서만 되기 때문)
+**원칙: Nucleo, Uno 3대, 관제 GUI는 통합팀이 직접 고치고 올립니다. Zybo도 [Vitis를 설치](#0-1-vitis-설치-zybo도-직접-하려면)하면 통합팀이 직접 합니다.**
+**Vitis 설치가 안 되거나 Zybo 빌드가 실패하면 → 로그를 코드 담당에게 카톡으로** 보내 주세요. 코드 담당이 반영해서 Zybo에 올리고 GitHub에도 업로드합니다.
 
 **요청하는 곳: 코드 담당에게 카톡으로.** 보낼 때는 "무엇을 바꾸고 싶은지 + 정한 값" 한 줄이면 됩니다 (아래 각 작업의 **Zybo 요청** 줄). 문제가 생겨 도움이 필요할 때만 로그를 같이 보내 주세요.
 
@@ -18,7 +18,7 @@
 | Uno 3대 (EPS, 지상국, 테스트베드) | 각 폴더 `.ino` | **Arduino IDE** (보드 Arduino Uno, 라이브러리 **FreeRTOS(feilipu)**, **AltSoftSerial**) → 업로드. 업로드 전 시리얼 모니터 닫기, 테스트베드는 모터 전원 끄기 |
 | Nucleo | [`nucleo/src/`](../nucleo/src) | **STM32CubeIDE 설치**(무료, 툴체인만 씀) → [`nucleo\build.bat flash`](../nucleo/build.bat) (빌드 + NODE_F103RB 드라이브에 복사). Nucleo USB 연결, **JP5 = U5V** |
 | 관제 GUI | [`pc_tools/p3_gui.py`](../pc_tools/p3_gui.py) | Python. `pc_tools\run_gui.bat COMx` |
-| Zybo | — | **코드 담당에게 요청** → 코드 담당이 자기 PC(Vivado/Vitis)에서 빌드하고 Zybo QSPI에 직접 씀 (아래 "Zybo 업데이트 받는 법") |
+| Zybo | [`zybo/sw/src/`](../zybo/sw/src) | **Vitis 설치 후 직접** (아래 0-1): [`zybo\build.bat sw`](../zybo/build.bat) → [`run.bat`](../zybo/run.bat)로 시험 → [`make_sd.bat`](../zybo/make_sd.bat) → [`flash_qspi.bat`](../zybo/flash_qspi.bat). **설치 전·실패 시 코드 담당에게** (아래 "Zybo 업데이트") |
 
 4. 배선·보드 설명: [`GUIDE_DETAIL.pdf`](GUIDE_DETAIL.pdf) 2장 (전체 핀맵). **보드별 핀맵·명령은 각 폴더 README에도** 있습니다 — [`zybo/`](../zybo), [`nucleo/`](../nucleo), [`uno_eps/`](../uno_eps), [`uno_ground/`](../uno_ground), [`uno_testbed/`](../uno_testbed) (GitHub에서 폴더를 열면 아래에 바로 보임, 테스트베드 자세한 배선은 [`uno_testbed/WIRING.md`](../uno_testbed/WIRING.md))
 5. 화면 두 개
@@ -30,9 +30,22 @@
 
 로그 모니터 아래 입력창에 `tst run 100`, `tst ang`, `eps status`처럼 [보드] + 명령 (또는 `COM6 ang`). COM 번호는 장치 관리자 → 포트. 한 포트는 한 프로그램만 열 수 있습니다.
 
+## 0-1. Vitis 설치 (Zybo도 직접 하려면)
+
+1. **AMD 계정** 만들기 → AMD 다운로드 페이지에서 **Vivado / Vitis 2022.2** (팀이 쓰는 버전, 강의 lecture 13과 같음) 의 **Windows Web Installer** 받기
+2. 설치 프로그램에서 **Vitis** 선택 (Vivado가 같이 깔림) → 장치는 **Zynq-7000만** 체크 (용량 줄이기) → 설치 위치는 기본 **`C:\Xilinx`** 그대로
+   - 디스크 약 30~40 GB, 다운로드·설치 1~2시간. 노트북은 충전기 꽂고
+   - 설치 끝에 케이블 드라이버(JTAG) 설치를 물으면 **설치**
+3. 확인: 이 저장소 [`zybo`](../zybo) 폴더를 열고 **주소창에 `cmd`** 입력 → 뜬 창에 **`build.bat sw`** → 몇 분 뒤 `P3_SW_DONE` (`sw`를 붙여야 해서 더블클릭 대신 명령 창) (GitHub에서 새로 받은 상태에서도 됨, 하드웨어 파일은 `prebuilt/zybo`에서 자동 복사)
+4. 보드에서 시험: Zybo USB를 PC에, **JP5 = JTAG**, 전원 껐다 켜기 → **`run.bat`** 더블클릭 → `P3_RUN_DONE` (JTAG로 올린 건 전원을 끄면 사라짐)
+5. 최종본을 보조배터리 운용용으로: **`make_sd.bat`** → **`flash_qspi.bat`** 더블클릭 (`[QSPI] OK`) → **JP5 = QSPI**, 전원 껐다 켜기
+   - 핀·PL(Verilog)을 바꿨을 때만 `build.bat` 전체 (Vivado, 15~25분, Digilent Zybo Z7-20 board file 필요 → [`GUIDE_DETAIL.md`](GUIDE_DETAIL.md) 1장)
+
+**설치가 안 되거나 위 3~5에서 실패하면** → 코드 담당에게 카톡: 설치 화면 캡처나 [`zybo/logs/`](../zybo) 의 `vitis.log`·`vivado.log`·`run.log`·`flash_qspi.log` + Zybo에서 바꾸고 싶은 것. 코드 담당이 반영해서 올려 줍니다.
+
 ## 1. 작업별로 할 일
 
-**줄 번호는 v1.3 기준** (코드가 바뀌면 변수·함수 이름으로 찾기).
+**줄 번호는 v1.3 기준** (코드가 바뀌면 변수·함수 이름으로 찾기). 아래 **Zybo 요청**은 Vitis가 있으면 직접 하고, 없으면 코드 담당에게 카톡으로.
 
 ### ① 태양 LED 배치 · 조도센서 (Zybo 요청 없음)
 - 태양 LED 4개를 회전판 둘레(지도 띠 아래)에 배치하고, EPS 조도센서가 LED를 정면으로 보게.
@@ -67,13 +80,12 @@
 - 참고할 레퍼런스: 실제 위성 관제 화면, NASA **Open MCT**, **SatNOGS**, **Yamcs**·**COSMOS**, 마음에 드는 대시보드.
 - 위성이 보내지 않는 새 값을 띄우려면 TM 칸 추가가 필요 → **Zybo 요청** ("TM에 ○○ 추가"). 지상국 출력([`uno_ground.ino`](../uno_ground/uno_ground.ino) `" ldr="` 줄 참고)과 GUI `on_tm()`은 직접.
 
-### Zybo 업데이트 받는 법 (SD 카드 없이)
-Zybo 프로그램은 보드 안 플래시(QSPI)에 들어 있고, 여기에 쓰는 데 Vitis가 필요해서 **코드 담당이 직접** 씁니다.
-1. 카톡으로 요청 → 코드 담당이 고치고 빌드
-2. Zybo **PROG/UART USB를 코드 담당 PC에** 연결 (위성에 달린 채로 선만 길게, 또는 잠깐 떼서). 코드 담당이 JP5 = JTAG로 바꾸고 QSPI에 씀 (1~2분)
-3. 끝나면 **JP5 = QSPI**로 돌려놓고 **전원 껐다 켜기** → 보조배터리로 다시 운용
-4. 확인: Zybo USB를 PC에 꽂고 로그 모니터로 켤 때 배너의 **빌드 날짜·시각** (`P3 ZYBO satellite OBC fw … (날짜 시각)`)이 새 것인지
-- 같은 파일은 GitHub `prebuilt/zybo/sd/BOOT.BIN`에도 올라가 있음 (나중에 SD 카드가 생기면 그대로 복사해서 JP5 = SD로 쓸 수 있음).
+### Zybo 업데이트 (SD 카드 없이)
+Zybo 프로그램은 보드 안 플래시(QSPI)에 들어 있고, 여기에 쓰려면 Vitis가 있어야 합니다.
+- **Vitis가 있으면 (통합팀 직접)**: 고치고 `build.bat sw` → `run.bat`(JTAG)으로 시험 → 확정되면 `make_sd.bat` → `flash_qspi.bat` → JP5 = QSPI, 전원 껐다 켜기. Zybo는 위성의 두뇌(watchdog·SAFE)라 **QSPI에 쓰기 전이나 GitHub에 올리기 전에 코드 담당에게 한 번 알려 주세요.**
+- **Vitis가 없으면 (코드 담당)**: 카톡으로 요청 → 코드 담당이 고치고 빌드 → Zybo **PROG/UART USB를 코드 담당 PC에** 연결 → 코드 담당이 QSPI에 씀 → JP5 = QSPI, 전원 껐다 켜기.
+- 확인: Zybo USB를 PC에 꽂고 로그 모니터로 켤 때 배너의 **빌드 날짜·시각** (`P3 ZYBO satellite OBC fw … (날짜 시각)`)이 새 것인지.
+- 같은 이미지는 GitHub [`prebuilt/zybo/sd/BOOT.BIN`](../prebuilt/zybo/sd)에도 올립니다 (SD 카드가 생기면 그대로 복사해서 JP5 = SD로도 씀).
 
 ### 공통 주의
 - [`common/p3_proto.h`](../common/p3_proto.h)(통신 규칙)를 바꾸면 Zybo도 다시 빌드해야 합니다 → 바꾸기 전에 코드 담당과 상의. Uno 폴더의 `p3_proto.*`는 이 파일 복사본.

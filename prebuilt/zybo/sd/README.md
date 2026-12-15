@@ -16,7 +16,7 @@ v1.3에서 실제로 쓴 방법은 **QSPI**(아래 B)입니다 (SD 리더기가 
 ## B. QSPI 플래시 (SD 카드·리더기 없이, v1.3 운용 방법)
 
 1. Zybo **PROG/UART USB를 PC**에 꽂고, **JP5 = JTAG**, 전원 껐다 켜기 (QSPI 상태에서는 쓰기가 안 됨)
-2. 이 폴더에서 명령 프롬프트:
+2. **`zybo\flash_qspi.bat`** 더블클릭 (v1.3, 아래 명령을 대신 실행). 또는 이 폴더에서 명령 프롬프트:
    `C:\Xilinx\Vitis\2022.2\bin\program_flash.bat -f BOOT.BIN -offset 0 -flash_type qspi-x4-single -fsbl ..\fsbl.elf -verify`
    → `Verify Operation successful`
 3. **JP5 = QSPI**, 전원 껐다 켜기 (JP5는 전원이 들어올 때만 읽음. PS-SRST 버튼으로는 안 바뀜)
