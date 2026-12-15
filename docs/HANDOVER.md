@@ -18,7 +18,7 @@
 | Uno 3대 (EPS, 지상국, 테스트베드) | 각 폴더 `.ino` | **Arduino IDE** (보드 Arduino Uno, 라이브러리 **FreeRTOS(feilipu)**, **AltSoftSerial**) → 업로드. 업로드 전 시리얼 모니터 닫기, 테스트베드는 모터 전원 끄기 |
 | Nucleo | [`nucleo/src/`](../nucleo/src) | **STM32CubeIDE 설치**(무료, 툴체인만 씀) → [`nucleo\build.bat flash`](../nucleo/build.bat) (빌드 + NODE_F103RB 드라이브에 복사). Nucleo USB 연결, **JP5 = U5V** |
 | 관제 GUI | [`pc_tools/p3_gui.py`](../pc_tools/p3_gui.py) | Python. `pc_tools\run_gui.bat COMx` |
-| Zybo | — | **코드 담당에게 요청** |
+| Zybo | — | **코드 담당에게 요청** → 코드 담당이 자기 PC(Vivado/Vitis)에서 빌드하고 Zybo QSPI에 직접 씀 (아래 "Zybo 업데이트 받는 법") |
 
 4. 배선·보드 설명: [`GUIDE_DETAIL.pdf`](GUIDE_DETAIL.pdf) 2장 (전체 핀맵). **보드별 핀맵·명령은 각 폴더 README에도** 있습니다 — [`zybo/`](../zybo), [`nucleo/`](../nucleo), [`uno_eps/`](../uno_eps), [`uno_ground/`](../uno_ground), [`uno_testbed/`](../uno_testbed) (GitHub에서 폴더를 열면 아래에 바로 보임, 테스트베드 자세한 배선은 [`uno_testbed/WIRING.md`](../uno_testbed/WIRING.md))
 5. 화면 두 개
@@ -67,6 +67,14 @@
 - 참고할 레퍼런스: 실제 위성 관제 화면, NASA **Open MCT**, **SatNOGS**, **Yamcs**·**COSMOS**, 마음에 드는 대시보드.
 - 위성이 보내지 않는 새 값을 띄우려면 TM 칸 추가가 필요 → **Zybo 요청** ("TM에 ○○ 추가"). 지상국 출력([`uno_ground.ino`](../uno_ground/uno_ground.ino) `" ldr="` 줄 참고)과 GUI `on_tm()`은 직접.
 
+### Zybo 업데이트 받는 법 (SD 카드 없이)
+Zybo 프로그램은 보드 안 플래시(QSPI)에 들어 있고, 여기에 쓰는 데 Vitis가 필요해서 **코드 담당이 직접** 씁니다.
+1. 카톡으로 요청 → 코드 담당이 고치고 빌드
+2. Zybo **PROG/UART USB를 코드 담당 PC에** 연결 (위성에 달린 채로 선만 길게, 또는 잠깐 떼서). 코드 담당이 JP5 = JTAG로 바꾸고 QSPI에 씀 (1~2분)
+3. 끝나면 **JP5 = QSPI**로 돌려놓고 **전원 껐다 켜기** → 보조배터리로 다시 운용
+4. 확인: Zybo USB를 PC에 꽂고 로그 모니터로 켤 때 배너의 **빌드 날짜·시각** (`P3 ZYBO satellite OBC fw … (날짜 시각)`)이 새 것인지
+- 같은 파일은 GitHub `prebuilt/zybo/sd/BOOT.BIN`에도 올라가 있음 (나중에 SD 카드가 생기면 그대로 복사해서 JP5 = SD로 쓸 수 있음).
+
 ### 공통 주의
 - [`common/p3_proto.h`](../common/p3_proto.h)(통신 규칙)를 바꾸면 Zybo도 다시 빌드해야 합니다 → 바꾸기 전에 코드 담당과 상의. Uno 폴더의 `p3_proto.*`는 이 파일 복사본.
 - 고친 코드는 [`HOW_TO_UPDATE.md`](HOW_TO_UPDATE.md)대로 GitHub에 올리고 `CHANGELOG.md`에 한 줄.
@@ -91,3 +99,23 @@
 | Zybo가 안 켜짐 / 프로그램이 없음 | JP5가 **QSPI**인지, 전원을 껐다 켰는지 (리셋 버튼으로는 부팅 모드 안 바뀜) |
 | Nucleo 전원 안 들어옴 (EPS에서 받을 때) | JP5 = E5V, 5V 선이 CN7 "E5V" 칸(안쪽 줄) 또는 CN6 "5V", **EPS 쪽 GND 선이 진짜 GND 핀인지** |
 | 위성이 SAFE (GUI 빨강) | 관제 GUI **SAFE 해제** 버튼. 시리얼 포트를 새로 열면 Uno가 리셋돼 SAFE가 날 수 있음 |
+
+## 4. 점퍼 설정 · 점퍼선 주의
+
+**점퍼 캡 (보드 위 작은 검은·파란 캡)** — 하나라도 잘못이면 안 켜지거나 프로그램이 안 뜸
+
+| 보드 | 점퍼 | 운용 (보조배터리) | PC로 개발·시험할 때 | 주의 |
+|---|---|---|---|---|
+| Zybo | **JP5** (위쪽 "SD · QSPI · JTAG") | **QSPI** | 코드 담당이 쓸 때만 JTAG | **전원이 들어올 때만 읽음** → 바꾼 뒤 꼭 전원 껐다 켜기 (PS-SRST 버튼으로는 안 바뀜). 옆의 JP4·JP3(PLL, JTAG 글씨)은 건드리지 않기 |
+| Zybo | 전원 선택 (USB / WALL) | **USB** | USB | 보조배터리도 **PROG/UART USB 포트**에 |
+| Nucleo | **JP5** (검은 RESET 버튼 옆 3핀, "E5V · U5V") | **E5V** (EPS 5V를 받음) | **U5V** (Nucleo USB로 켬) | 두 쪽에 동시에 전원 넣지 않기. U5V로 바꿀 땐 EPS→E5V 선 빼기 |
+| L298N (테스트베드 모터) | ENA 점퍼 캡 | **빼기** (D5가 속도 제어) | 빼기 | 꽂혀 있으면 속도 조절 안 됨 |
+
+**점퍼선 (꽂는 선)**
+- **GND는 핀 옆 글씨로 확인**: 12/15 "통신 안 됨 / Nucleo 전원 안 들어옴"의 범인은 GND가 아닌 핀에 꽂힌 선 하나였음.
+- **3V3·5V와 GND는 바로 옆 칸**이라 한 칸 틀리면 합선 → 꽂자마자 보드가 꺼지거나 USB가 멈추면 **바로 빼기**.
+- Zybo Pmod(JD·JE): 글자 똑바로 볼 때 **맨 오른쪽이 1번**, 맨 왼쪽은 3V3 (신호선 꽂지 않기).
+- Nucleo E5V(CN7 안쪽 줄)와 같은 줄 바깥쪽은 **VDD(3.3 V)** — 5 V 넣으면 칩 손상.
+- 헐거운 점퍼선은 회전 중에 빠짐 (AS5600 `no I2C`가 대표적) → 끝까지 눌러 꽂고, 회전하는 곳은 테이프로 고정.
+- 브레드보드 전원 줄은 **가운데서 끊긴** 종류가 있음 → GND를 모을 땐 같은 쪽 반에.
+- 버튼(4다리)은 **대각선** 두 다리에.
