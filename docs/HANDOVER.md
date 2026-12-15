@@ -28,7 +28,7 @@
 | **관제 GUI** (위성 상태·조도·경보·사진) | [`pc_tools\run_gui.bat COMx`](../pc_tools/run_gui.bat) (지상국 Uno 포트) | `pc_tools/logs/gui_날짜.log`, 사진 `pc_tools/photos/` |
 | **로그 모니터** (USB로 꽂힌 보드 전부) | [`pc_tools\run_monitor.bat COMa COMb …`](../pc_tools/run_monitor.bat) | `pc_tools/logs/session_날짜.log` |
 
-로그 모니터 아래 입력창에 `tst run 100`, `tst ang`, `eps status`처럼 [보드] + 명령 (또는 `COM6 ang`). COM 번호는 장치 관리자 → 포트. 한 포트는 한 프로그램만 열 수 있습니다.
+**보드에 명령 보내기**: 관제 GUI에는 위성용 버튼 5개(SAFE 해제·강제 SAFE·사진 재요청·고장 주입·ping)만 있습니다. 테스트베드 회전(`run`, `ang`, `zero mid`), EPS `thr`, Nucleo `thr`, Zybo `ana` 같은 명령은 **로그 모니터의 검은 창에 직접 타이핑**합니다: `tst run 100`, `tst ang`, `eps thr 250`, `nuc thr 170 70 2`처럼 [보드] + 명령 (또는 `COM6 ang`). 그 보드가 USB로 꽂혀 있어야 합니다. COM 번호는 장치 관리자 → 포트. 한 포트는 한 프로그램만 열 수 있습니다.
 
 ## 0-1. Vitis 설치 (Zybo도 직접 하려면)
 
