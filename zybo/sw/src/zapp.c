@@ -699,7 +699,7 @@ static void supervisor_task(void *a)
 /* 12/12: 고화질이 다 왔으면 JPEG로 (Downlink task에서: FPU를 쓰므로 vPortTaskUsesFPU 한 task에서만) */
 static void photo_jpeg_if_ready(photo_slot_t *ph, int slot)
 {
-    int q = 10, n = -1;
+    int q = 50, n = -1;                                    /* 12/16: 10 -> 50 (지상국 사진을 실제 사진처럼, 약 1.1~1.5 KB, 2~2.5초) */
     uint32_t t0;
     if (!ph->used || !ph->full_rx || ph->full_done) return;
     t0 = ms_now();

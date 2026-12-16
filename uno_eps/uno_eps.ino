@@ -28,7 +28,7 @@ AltSoftSerial zybo;
 static SemaphoreHandle_t tokens, txMutex, logMutex;
 static p3_parser_t parser;
 static uint8_t seq, satMode = P3_MODE_NOMINAL, loadOn[2];
-static int16_t ldr, thr = 300;            /* 이 값보다 어두우면 일식 */
+static int16_t ldr, thr = 150;            /* 이 값보다 어두우면 일식 (12/16: 300 → 150, 무대 태양 LED 밝기에 맞춤) */
 static int8_t force = -1;                 /* -1 자동, 0 강제 낮, 1 강제 일식 */
 static uint16_t battX10 = 800;            /* 80.0 % */
 static uint16_t rxFrames, crcErr;

@@ -27,12 +27,13 @@ static void help(void)
         "thr <min> <margin> [pixels]  red detection threshold (now %u %u %u)\n"
         "fire                 next frame reported as fire (test Zybo path)\n"
         "ping                 send PING to Zybo (Zybo answers PONG)\n"
+        "exp <0..255>         camera exposure: 0 = auto, 1..255 = fixed (now %u). Lower = only lit LEDs visible\n"
         "reg r <hex>          read camera register\n"
         "reg w <hex> <hex>    write camera register\n"
         "log <0..3>           0=ERR 1=WRN 2=INF 3=DBG (now %d)\n"
         "meas reset           clear latency/vsync counters\n"
         "Mode: hold blue button B1 while pressing reset -> SUPER LOOP mode\n",
-        g_red_min, g_red_margin, g_red_pixels_min, g_log_level);
+        g_red_min, g_red_margin, g_red_pixels_min, g_cam_exp, g_log_level);
 }
 
 static void exec(char *l)
@@ -52,6 +53,10 @@ static void exec(char *l)
     else if (!strcmp(a, "dump")) { extern volatile uint8_t g_dump_req; g_dump_req = 1; con_printf("dump requested (next frame 160x120 RGB565 hex)\n"); }
     else if (!strcmp(a, "snap")) { g_force_photo = 1; con_printf("snap requested (next frame)\n"); }
     else if (!strcmp(a, "stream")) { g_stream = (b && !strcmp(b, "on")); LOGI("STREAM %s", g_stream ? "ON" : "OFF"); }
+    else if (!strcmp(a, "exp") && b) {
+        int e = atoi(b); if (e < 0) e = 0; if (e > 255) e = 255;
+        con_printf("exposure <= %d (%s) %s\n", e, e ? "fixed" : "auto", cam_set_exposure((uint8_t)e) ? "NO ACK" : "ok");
+    }
     else if (!strcmp(a, "thr")) {
         if (b && c) { g_red_min = (uint8_t)atoi(b); g_red_margin = (uint8_t)atoi(c); if (d) g_red_pixels_min = (uint16_t)atoi(d); }
         con_printf("thr min=%u margin=%u pixels=%u\n", g_red_min, g_red_margin, g_red_pixels_min);

@@ -12,8 +12,9 @@
 #include "board.h"
 
 cam_state_t g_cam;
-uint8_t  g_red_min = 150, g_red_margin = 60;
-uint16_t g_red_pixels_min = 1;
+uint8_t  g_red_min = 150, g_red_margin = 125;   /* 12/16 cam_tuner로 정함: margin 60 -> 125 (흰빛·태양 LED 오탐 줄임) */
+uint8_t  g_cam_exp = 8;                          /* 12/16: 노출 고정값 (0 = 자동 노출). 낮을수록 켜진 LED만 보임 → 주변 밝기에 덜 흔들림. exp 명령으로 변경 */
+uint16_t g_red_pixels_min = 7;                   /* 12/16: 1 -> 7 (작은 점 하나로는 후보 안 됨) */
 
 #define OV7670_ADDR_W 0x42
 #define OV7670_ADDR_R 0x43
@@ -122,6 +123,7 @@ int cam_init(void)
     }
     if (cam_set_profile(CAM_QVGA_DEFAULT)) { LOGE("CAM_PROFILE_FAIL -> E-NUC-CAM1"); return -3; }
     g_cam.ok = 1;
+    cam_set_exposure(g_cam_exp);                      /* s_regs의 자동 노출(0x13=E7) 대신 고정 노출 */
     LOGI("CAM_OK OV7670 PID=0x%02X VER=0x%02X, %u registers set (QQVGA 160x120 RGB565)", pid, ver, (unsigned)(sizeof(s_regs) / 2));
     return 0;
 }
@@ -147,6 +149,20 @@ int cam_set_profile(int qvga)
     g_cam.src_h = qvga ? 240 : 120;
     LOGI("CAM_PROFILE %ux%u", g_cam.src_w, g_cam.src_h);
     return 0;
+}
+
+/* 12/16: 노출. 0 = 자동 노출·자동 게인(원래 설정), 1~255 = 자동 끄고 노출 고정(AECH, 0x10), 게인 최소 */
+int cam_set_exposure(uint8_t e)
+{
+    int err = 0;
+    g_cam_exp = e;
+    if (e == 0) return sccb_write(0x13, 0xE7);
+    err |= sccb_write(0x13, 0xE2);                     /* COM8: AEC·AGC 끔, AWB는 그대로 */
+    err |= sccb_write(0x00, 0x00);                     /* GAIN 최소 */
+    err |= sccb_write(0x07, 0x00);                     /* AECHH (노출 위 비트) */
+    err |= sccb_write(0x10, e);                        /* AECH (노출) */
+    err |= sccb_write(0x04, 0x00);                     /* COM1 (노출 아래 2비트) */
+    return err;
 }
 
 void cam_set_colorbar(int on)

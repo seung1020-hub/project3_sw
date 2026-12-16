@@ -111,4 +111,5 @@ void app_print_status(void)
     con_printf("cmd latency: n=%lu max=%lums avg=%lums\n", (unsigned long)g_meas.cmd_count, (unsigned long)g_meas.cmd_lat_max,
                (unsigned long)(g_meas.cmd_count ? g_meas.cmd_lat_sum / g_meas.cmd_count : 0));
     con_printf("red thr    : min=%u margin=%u pixels=%u\n", g_red_min, g_red_margin, g_red_pixels_min);
+    con_printf("exposure   : %u (%s)\n", g_cam_exp, g_cam_exp ? "fixed" : "auto");
 }

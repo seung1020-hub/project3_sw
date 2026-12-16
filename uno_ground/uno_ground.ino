@@ -131,7 +131,7 @@ static bool radioReliable(uint8_t type, const uint8_t *p, uint8_t len)
 
 /* ---------------- 경보음 / 위성 감시 (software timer) ---------------- */
 static void buzzOff(TimerHandle_t) { noTone(PIN_BUZ); rgb(0, inPass, inPass); }
-static uint8_t buzLevel = 0;   /* 12/12: 0 끔(기본), 1 작게(낮은 음, 짧게), 2 원래 크기 — 'buz N' */
+static uint8_t buzLevel = 2;   /* 12/16: 다시 원래 크기(2)가 기본. 12/12: 0 끔, 1 작게(낮은 음, 짧게), 2 원래 크기 — 'buz N' */
 static void alarm(uint16_t freq, uint16_t ms, bool red)
 {
   /* 1: 낮은 음을 60 ms만 (피에조는 낮은 음·짧은 소리가 훨씬 작게 들림), 빨간 LED는 원래 시간만큼 */

@@ -109,9 +109,9 @@ static void capture_task(void *arg)
     for (;;) {
         /* SAFE 모드면 여기서 멈춰 기다림 (event group) */
         xEventGroupWaitBits(s_ev, EV_CAM_ENABLED, pdFALSE, pdTRUE, portMAX_DELAY);
-        {   /* LOWPWR는 1초에 1장. 단, 빨간 점을 보면 2초 동안 200 ms로 (Zybo 2차 판단에 3장 이상 필요, 산불은 금방 지나감) */
+        {   /* LOWPWR는 0.5초에 1장 (12/16: 1초 → 0.5초, 회전 중 놓침 줄임). 단, 빨간 점을 보면 2초 동안 200 ms로 (Zybo 2차 판단에 3장 이상 필요, 산불은 금방 지나감) */
             int slow = g_sat_mode == P3_MODE_LOWPWR && (int32_t)(xTaskGetTickCount() - s_burst_until) >= 0;
-            vTaskDelayUntil(&last, pdMS_TO_TICKS(slow ? 1000 : 200));
+            vTaskDelayUntil(&last, pdMS_TO_TICKS(slow ? 500 : 200));
         }
 
         if (g_cam.sim || !g_cam.ok) {

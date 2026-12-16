@@ -4,11 +4,14 @@
 
 | 버전 | 다운로드 |
 |---|---|
-| **v1.3 (지금 버전, 12/15)** | **[v1.3 전체 받기 (zip)](https://github.com/seung1020-hub/project3_sw/archive/refs/heads/v1.3.zip)** |
+| **v2.0 (최종, 12/16 시연)** | 이 폴더 (`Project3_SW_v2.0.zip`). 바뀐 점은 `docs/CHANGELOG.md` "v2.0" |
+| v1.3 (12/15) | **[v1.3 전체 받기 (zip)](https://github.com/seung1020-hub/project3_sw/archive/refs/heads/v1.3.zip)** |
 | v1.1 (12/12) | [v1.1 전체 받기 (zip)](https://github.com/seung1020-hub/project3_sw/archive/refs/heads/v1.1.zip) |
 | v1.0 (중간발표 이전 원본) | [v1.0 전체 받기 (zip)](https://github.com/seung1020-hub/project3_sw/archive/refs/heads/v1.0.zip) |
 
 누르면 바로 zip이 받아집니다. (위 초록색 **Code** → **Download ZIP** 도 같음. 왼쪽 위 브랜치가 보고 있는 버전)
+
+> **v2.0 (12/16, 최종)**: 보조배터리 무선 운용 + 관제 대시보드(`pc_tools/run_dashboard.bat`), JPEG 품질 50, 카메라 노출 고정·빨강 기준 150/125/7, EPS 일식 기준 150. 실행: `run_dashboard.bat` → `run_monitor.bat` → `cam_tuner.bat`.
 
 > **v1.3 상태 (12/15)**: 위성 몸체에 보드 3개 배치, **보조배터리로 PC 없이 운용**(Zybo QSPI 부팅, Nucleo는 EPS에서 전원), 회전판 **AS5600 각도 센서**로 패스·일식을 각도 구간으로, 무선으로 TM·조도값·산불 경보·사진이 관제 GUI까지 오는 것 확인.
 > 남은 일: 태양·산불 LED 배치와 조도 기준값, 카메라 학습·인식, 사진 해상도·압축률, 관제 GUI 다듬기, Nucleo DMA 카메라 합치기, 5초 자동 촬영(`test/1212-auto-photo`) 합칠지 결정. 자세히는 `docs/CHANGELOG.md` "v1.3".

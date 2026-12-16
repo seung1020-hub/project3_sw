@@ -54,7 +54,7 @@ void app_superloop_run(void)
 
         /* 2) 촬영 시작 */
         if (g_sat_mode != P3_MODE_SAFE && !waiting && (int32_t)(now - next_cap) >= 0) {
-            next_cap = now + (g_sat_mode == P3_MODE_LOWPWR ? 1000 : 200);
+            next_cap = now + (g_sat_mode == P3_MODE_LOWPWR ? 500 : 200);   /* 12/16: LOWPWR 1초 → 0.5초 (FreeRTOS와 같게) */
             if (g_cam.ok && !g_cam.sim) { cam_arm(); waiting = 1; wait_start = now; }
             else { cam_sim_frame(&s_frame, now); goto analyze; }
         }

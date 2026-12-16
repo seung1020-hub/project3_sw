@@ -51,6 +51,8 @@ HINTS = {
 lines_q = queue.Queue()
 photo_q = queue.Queue()
 tag_port = {}          # 'NUC' -> serial object
+ang_on_sent = {}       # 무대 Uno에 ang on을 보냈는지 (포트별)
+show_ang = {"n": 0}    # 'tst ang' 직후 화면에 보여 줄 각도 줄 수
 ports = {}             # name -> serial object
 logf = open(os.path.join(LOG_DIR, datetime.datetime.now().strftime("session_%Y%m%d_%H%M%S.log")), "w", encoding="utf-8")
 state = {"mode": "?", "alert": "-", "pass": "-", "last_err": "-"}
@@ -97,6 +99,10 @@ def handle_line(port, line):
         tag_port[m.group(1)] = ports.get(port)
     elif line.startswith("P3 TESTBED") or re.match(r"\[(ANG|PASS|SUN|FIRE)\]", line):   # v1.3 AS5600 테스트베드는 [TST] 태그 없이 출력
         tag_port["TST"] = ports.get(port)
+        if line.startswith("P3 TESTBED") or not ang_on_sent.get(port):     # 12/16: 대시보드가 실제 각도를 쓰도록 0.2초마다 각도 출력 켜기
+            ang_on_sent[port] = True
+            try: ports[port].write(b"ang on\r\n"); logf.write("SEND TST ang on (auto)\n")
+            except Exception: pass
     # 사진: Nucleo 콘솔 형식
     if line.startswith("PHOTO_BEGIN"):
         asm.rows = []; asm.pid = re.search(r"id=(\d+)", line).group(1); return None
@@ -150,26 +156,76 @@ def printer():
         ts = datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3]
         logf.write("%s %s %s\n" % (ts, name, line)); logf.flush()
         out = handle_line(name, line)
+        if line.startswith("[ANG] deg="):                                   # 0.2초마다 오는 각도는 로그에만 (대시보드가 읽음)
+            if not show_ang["n"]: continue                                 # 단, 직접 'tst ang'을 치면 다음 한 줄은 보여 줌
+            show_ang["n"] -= 1
         if out: print("%s%s%s %s" % (DIM, ts, RST, out), flush=True)
 
 
+def send_cmd(cmd):
+    """'tst run 100', 'COM6 ang' 같은 명령을 보드로 보냄. 결과 한 줄을 돌려줌 (명령 창·검은 창 공용, 12/16)"""
+    cmd = cmd.strip()
+    if not cmd: return ""
+    if cmd == "quit": os._exit(0)
+    if cmd == "ports":
+        return "  ".join("%s -> %s" % (t, s.port if s else "?") for t, s in tag_port.items()) or "(아직 보드 없음)"
+    parts = cmd.split(" ", 1)
+    tag = parts[0].upper()
+    if len(parts) > 1 and parts[1].strip() == "ang": show_ang["n"] = 1
+    if tag in tag_port and tag_port[tag] and len(parts) > 1:
+        tag_port[tag].write((parts[1] + "\r\n").encode()); logf.write("SEND %s %s\n" % (tag, parts[1])); logf.flush()
+        return "보냄 → %s: %s" % (tag, parts[1])
+    if tag in ports and ports[tag] and len(parts) > 1:                        # 'COM6 run 100'처럼 포트 이름으로도
+        ports[tag].write((parts[1] + "\r\n").encode()); logf.write("SEND %s %s\n" % (tag, parts[1])); logf.flush()
+        return "보냄 → %s: %s" % (tag, parts[1])
+    return "알 수 없는 보드 '%s' (아직 그 보드 로그가 안 보였거나 철자 확인: nuc zyb gnd eps tst)" % parts[0]
+
+
 def stdin_loop():
-    print("%s명령: 'nuc status' / 'zyb fault' / 'gnd clear' / 'eps status' / 'tst run 100' / 'COM6 ang' / 'ports' / 'quit'%s" % (DIM, RST))
     for cmd in sys.stdin:
-        cmd = cmd.strip()
-        if not cmd: continue
-        if cmd == "quit": os._exit(0)
-        if cmd == "ports":
-            for t, s in tag_port.items(): print("  %s -> %s" % (t, s.port if s else "?"))
-            print("  state:", state); continue
-        parts = cmd.split(" ", 1)
-        tag = parts[0].upper()
-        if tag in tag_port and tag_port[tag] and len(parts) > 1:
-            tag_port[tag].write((parts[1] + "\r\n").encode()); logf.write("SEND %s %s\n" % (tag, parts[1]))
-        elif tag in ports and ports[tag] and len(parts) > 1:                  # 'COM6 run 100'처럼 포트 이름으로도
-            ports[tag].write((parts[1] + "\r\n").encode()); logf.write("SEND %s %s\n" % (tag, parts[1]))
-        else:
-            print("%s알 수 없는 보드 '%s' (아직 그 보드 로그가 안 보였거나 철자 확인: nuc zyb gnd eps tst)%s" % (YEL, parts[0], RST))
+        r = send_cmd(cmd)
+        if r: print("%s%s%s" % (DIM, r, RST))
+
+
+QUICK = [("무대", ["tst run 100", "tst run 150", "tst stop", "tst sun on", "tst sun off", "tst status"]),
+         ("산불", ["tst s 0", "tst s 1", "tst s 2", "tst s 3", "tst s 4"]),
+         ("확인", ["tst ang", "nuc status", "zyb status", "eps status", "ports"])]
+
+
+def cmd_window():
+    """명령만 치는 작은 창 (로그는 검은 창). 닫으면 모니터도 끝남 (포트 놓아 줌)"""
+    import tkinter as tk
+    root = tk.Tk(); root.title("P3 명령 입력 (로그는 검은 창)"); root.geometry("620x360"); root.configure(bg="#11223a")
+    hist, pos = [], [0]
+    out = tk.Text(root, height=10, bg="#06101b", fg="#e6eef8", font=("Consolas", 10), relief="flat")
+    def show(msg):
+        out.insert("end", time.strftime("%H:%M:%S ") + msg + "\n"); out.see("end")
+    def do(c):
+        c = c.strip()
+        if not c: return
+        hist.append(c); pos[0] = len(hist); show(send_cmd(c) or c)
+    top = tk.Frame(root, bg="#11223a"); top.pack(fill="x", padx=8, pady=8)
+    tk.Label(top, text="명령:", bg="#11223a", fg="#22c3e6", font=("Malgun Gothic", 11, "bold")).pack(side="left")
+    ent = tk.Entry(top, font=("Consolas", 13), bg="#06101b", fg="white", insertbackground="white", relief="flat")
+    ent.pack(side="left", fill="x", expand=True, padx=6, ipady=4); ent.focus_set()
+    def enter(e=None): do(ent.get()); ent.delete(0, "end")
+    def up(e):
+        if hist and pos[0] > 0: pos[0] -= 1; ent.delete(0, "end"); ent.insert(0, hist[pos[0]])
+    def down(e):
+        if pos[0] < len(hist) - 1: pos[0] += 1; ent.delete(0, "end"); ent.insert(0, hist[pos[0]])
+        else: pos[0] = len(hist); ent.delete(0, "end")
+    ent.bind("<Return>", enter); ent.bind("<Up>", up); ent.bind("<Down>", down)
+    tk.Button(top, text="보내기", command=enter, bg="#1f6b45", fg="white", relief="flat", font=("Malgun Gothic", 10, "bold")).pack(side="left")
+    for name, cmds in QUICK:
+        row = tk.Frame(root, bg="#11223a"); row.pack(fill="x", padx=8, pady=2)
+        tk.Label(row, text=name, width=5, bg="#11223a", fg="#7f93ad", font=("Malgun Gothic", 9, "bold")).pack(side="left")
+        for c in cmds:
+            tk.Button(row, text=c.split(" ", 1)[1] if " " in c else c, command=lambda c=c: do(c), bg="#1f3a5c", fg="white",
+                      relief="flat", font=("Consolas", 9), padx=6).pack(side="left", padx=2)
+    out.pack(fill="both", expand=True, padx=8, pady=(6, 8))
+    show("예: tst run 100 / tst stop / tst s 1 / nuc status / COM6 ang   (↑↓ = 이전 명령)")
+    root.protocol("WM_DELETE_WINDOW", lambda: os._exit(0))
+    root.mainloop()
 
 
 def gui():
@@ -199,6 +255,15 @@ def gui():
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     names = args or [p.device for p in serial.tools.list_ports.comports()]
+    if not args:                                      # 12/16: 대시보드가 쓰는 지상국 포트와 Nucleo(카메라 튜닝 툴용)는 남겨 둠
+        try:
+            dash = open(os.path.join(HERE, "dashboard_port.txt"), encoding="utf-8").read().strip()
+        except OSError:
+            dash = ""
+        skip = {dash} | {p.device for p in serial.tools.list_ports.comports() if "STLink" in (p.description or "")}
+        skip.discard("")
+        if skip: print("  (대시보드·튜닝 툴용으로 건너뜀: %s — 쓰려면 run_monitor.bat COMx 로 직접 지정)" % ", ".join(sorted(skip)))
+        names = [n for n in names if n not in skip]
     print("P3 monitor — log file:", logf.name)
     for p in serial.tools.list_ports.comports():
         print("  found %-8s %s" % (p.device, p.description))
@@ -215,6 +280,7 @@ def main():
     threading.Thread(target=printer, daemon=True).start()
     threading.Thread(target=stdin_loop, daemon=True).start()
     if "--nogui" in sys.argv:
+        if "--nocmd" not in sys.argv: cmd_window()             # 12/16: 명령은 별도 창에서
         while True: time.sleep(1)
     gui()
     os._exit(0)

@@ -84,6 +84,7 @@ class PhotoAssembler:
             g = dict(kv.split("=", 1) for kv in line.split()[1:])
             pid, idx = g["id"], int(g["idx"])
             self.parts.setdefault(pid, {})[idx] = bytes.fromhex(g["data"])
+            known = pid in self.info                      # PHOTO_INFO를 못 받았으면 형식을 짐작한 것 (12/16)
             chunks, codec, nbytes, pw, ph, pq = self.info.get(pid, (32, 0, W * H, W, H, 50))
             got = self.parts[pid]
             if len(got) >= chunks and all(i in got for i in range(chunks)):
@@ -93,7 +94,7 @@ class PhotoAssembler:
                 if codec == CODEC_JPEG:
                     return ("done JPEG %dx%d q=%d %d B (+header)" % (pw, ph, pq, nbytes), jpeg_header(pq, pw, ph) + raw, pid)
                 img = rle_decode(raw) if codec == 1 else raw[:W * H].ljust(W * H, b"\x00")
-                return ("done %s %d B -> 768 B" % ("RLE" if codec == 1 else "RAW", nbytes), img, pid)
+                return ("done %s %d B -> 768 B%s" % ("RLE" if codec == 1 else "RAW", nbytes, "" if known else " (info missing)"), img, pid)
             return ("chunk %d/%d" % (len(got), chunks), None, pid)
         return None
 

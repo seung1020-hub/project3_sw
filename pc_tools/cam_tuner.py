@@ -72,7 +72,7 @@ class App:
         self.root, self.q = root, queue.Queue()
         self.ser = serial.Serial(port, 115200, timeout=0.05)
         time.sleep(0.2)
-        self.send("stream on")
+        self.send("stream on"); self.last_frame = time.time(); self.last_ask = time.time()
         Reader(self.ser, self.q).start()
         self.stats, self.recording, self.writer, self.csvf = {}, False, None, None
 
@@ -82,15 +82,18 @@ class App:
 
         self.canvas = tk.Canvas(left, width=W * ZOOM, height=H * ZOOM, bg="black", highlightthickness=0)
         self.canvas.pack()
-        self.info = ttk.Label(left, text="연결됨. 프레임 기다리는 중...", font=("Consolas", 11))
+        self.info = ttk.Label(left, text="연결됨. 프레임 기다리는 중...", font=("Consolas", 11), width=62, anchor="w")   # 글자 수가 바뀌어도 창 크기 고정 (12/16)
         self.info.pack(anchor="w", pady=(6, 0))
-        self.verdict = tk.Label(left, text="-", font=("Malgun Gothic", 16, "bold"))
+        self.verdict = tk.Label(left, text="-", font=("Malgun Gothic", 16, "bold"), width=22, anchor="w")
         self.verdict.pack(anchor="w")
 
         ttk.Label(right, text="빨강 기준값 (바꾸면 바로 Nucleo에 적용)", font=("Malgun Gothic", 10, "bold")).pack(anchor="w")
         self.vmin = self._slider(right, "R 최소 (min)", 0, 255, 150)
-        self.vmar = self._slider(right, "R − G/B 차이 (margin)", 0, 200, 60)
-        self.vpix = self._slider(right, "최소 픽셀 수 (pixels)", 1, 50, 1)
+        self.vmar = self._slider(right, "R − G/B 차이 (margin)", 0, 200, 125)   # 12/16 Nucleo 기본값과 같게
+        self.vpix = self._slider(right, "최소 픽셀 수 (pixels)", 1, 50, 7)
+        ttk.Separator(right).pack(fill="x", pady=6)
+        ttk.Label(right, text="카메라 노출 (낮을수록 켜진 LED만 보임, 0 = 자동) — 놓으면 바로 적용", font=("Malgun Gothic", 10, "bold")).pack(anchor="w")
+        self.vexp = self._slider(right, "노출 (exposure)", 0, 64, 8, on_release=self.apply_exp)   # 12/16: Nucleo 기본값 8
 
         ttk.Separator(right).pack(fill="x", pady=8)
         ttk.Label(right, text="기록 (상황 이름별로 저장·집계)", font=("Malgun Gothic", 10, "bold")).pack(anchor="w")
@@ -100,15 +103,19 @@ class App:
         ttk.Combobox(row, textvariable=self.label, width=16,
                      values=["fire_on", "fire_off", "light_off", "sun_reflect", "red_object", "map_only"]).pack(side="left", padx=4)
         self.recbtn = ttk.Button(right, text="● 기록 시작", command=self.toggle_rec); self.recbtn.pack(anchor="w", pady=2)
-        self.stat_lbl = ttk.Label(right, text="", font=("Consolas", 10), justify="left"); self.stat_lbl.pack(anchor="w", pady=4)
+        self.stat_lbl = ttk.Label(right, text="", font=("Consolas", 10), justify="left", width=48); self.stat_lbl.pack(anchor="w", pady=4)
 
         ttk.Separator(right).pack(fill="x", pady=8)
         self.log = tk.Text(right, width=60, height=10, font=("Consolas", 9)); self.log.pack()
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.img = None
+        root.update_idletasks(); root.geometry("%dx%d" % (root.winfo_reqwidth() + 10, root.winfo_reqheight() + 10))   # 처음 크기로 고정
         root.after(30, self.poll)
 
-    def _slider(self, parent, name, lo, hi, init):
+    def apply_exp(self):
+        self.send(f"exp {self.vexp.get()}")
+
+    def _slider(self, parent, name, lo, hi, init, on_release=None):
         var = tk.IntVar(value=init)
         f = ttk.Frame(parent); f.pack(anchor="w", fill="x")
         ttk.Label(f, text=name, width=22).pack(side="left")
@@ -116,7 +123,7 @@ class App:
         s = ttk.Scale(f, from_=lo, to=hi, orient="horizontal", length=200,
                       command=lambda v: (var.set(int(float(v))), val.config(text=str(int(float(v))))))
         s.set(init); s.pack(side="right")
-        s.bind("<ButtonRelease-1>", lambda e: self.apply_thr())
+        s.bind("<ButtonRelease-1>", lambda e: (on_release or self.apply_thr)())
         return var
 
     def send(self, cmd):
@@ -163,12 +170,15 @@ class App:
         try:
             while True:
                 item = self.q.get_nowait()
-                if item[0] == "frame": self.show(item[1], item[2])
+                if item[0] == "frame": self.last_frame = time.time(); self.show(item[1], item[2])
                 elif item[0] == "log":
                     if "PHOTO_" not in item[1]: self.addlog(item[1])
                 else: self.addlog("!! " + item[1])
         except queue.Empty:
             pass
+        now = time.time()                                   # 3초 넘게 프레임이 없으면 (Nucleo 재부팅 등) stream on 다시
+        if now - self.last_frame > 3 and now - self.last_ask > 3:
+            self.last_ask = now; self.send("stream on")
         self.root.after(30, self.poll)
 
     def close(self):
@@ -179,9 +189,15 @@ class App:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
+    port = sys.argv[1] if len(sys.argv) > 1 else None
+    if port is None:                                   # 더블클릭: Nucleo(ST-LINK) 포트 자동으로 찾기 (12/16)
         import serial.tools.list_ports
-        print("usage: python cam_tuner.py COM5   (Nucleo ST-LINK 포트)")
-        for p in serial.tools.list_ports.comports(): print("  ", p.device, p.description)
-        sys.exit(1)
-    root = tk.Tk(); App(root, sys.argv[1]); root.mainloop()
+        ports = serial.tools.list_ports.comports()
+        st = [p.device for p in ports if "STLink" in (p.description or "") or "STMicro" in (p.manufacturer or "")]
+        if len(st) == 1: port = st[0]
+        else:
+            print("Nucleo 포트를 %s. usage: cam_tuner.bat COM11" % ("못 찾았습니다" if not st else "여러 개 찾았습니다 " + ", ".join(st)))
+            for p in ports: print("  ", p.device, p.description)
+            sys.exit(1)
+        print("Nucleo 포트:", port)
+    root = tk.Tk(); App(root, port); root.mainloop()
